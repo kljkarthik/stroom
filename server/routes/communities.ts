@@ -2,6 +2,12 @@ import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { getDatabaseAdapter } from '../db/adapter';
 import { requireAuth, optionalAuth, AuthRequest } from '../middleware/auth';
+import {
+  getCommunitiesExclusionSql,
+  getEventsExclusionSql,
+  getUsersExclusionSql,
+  repairCommunityImageUrl,
+} from '../services/productionSafetyFilter';
 
 const router = Router();
 
@@ -16,10 +22,10 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
         comm.*,
         c.name as city_name,
         c.state as state_name,
-        (SELECT COUNT(*) FROM community_members WHERE community_id = comm.id) as total_members
+        (SELECT COUNT(*) FROM community_members cm JOIN users u ON cm.user_id = u.id WHERE cm.community_id = comm.id AND ${getUsersExclusionSql('u')}) as total_members
       FROM communities comm
       JOIN cities c ON comm.city_id = c.id
-      WHERE comm.name NOT LIKE 'Hyd Boardgame Collective %'
+      WHERE ${getCommunitiesExclusionSql('comm')}
     `;
     const params: any[] = [];
 
@@ -51,19 +57,12 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
       userJoinedCommIds = new Set(memberships.map(m => m.community_id));
     }
 
-    const communities = rawCommunities.map(c => {
-      let imageUrl = c.image_url;
-      // Fix broken Unsplash image for Bangalore turf futsal
-      if (c.id === 'comm_blr_sports' || imageUrl?.includes('photo-1529900245534-47fbf82a472c')) {
-        imageUrl = 'https://images.unsplash.com/photo-1574629810360-7efbbe195018?w=800&auto=format&fit=crop&q=80';
-      }
-      return {
-        ...c,
-        image_url: imageUrl,
-        member_count: Number(c.total_members) || 0,
-        is_member: userJoinedCommIds.has(c.id),
-      };
-    });
+    const communities = rawCommunities.map(c => ({
+      ...c,
+      image_url: repairCommunityImageUrl(c.image_url),
+      member_count: Number(c.total_members) || 0,
+      is_member: userJoinedCommIds.has(c.id),
+    }));
 
     return res.json({ communities });
   } catch (err: any) {
@@ -83,10 +82,11 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
         comm.*,
         c.name as city_name,
         c.state as state_name,
-        (SELECT COUNT(*) FROM community_members WHERE community_id = comm.id) as total_members
+        (SELECT COUNT(*) FROM community_members cm JOIN users u ON cm.user_id = u.id WHERE cm.community_id = comm.id AND ${getUsersExclusionSql('u')}) as total_members
       FROM communities comm
       JOIN cities c ON comm.city_id = c.id
-      WHERE comm.id = ? OR comm.slug = ?
+      WHERE (comm.id = ? OR comm.slug = ?)
+        AND ${getCommunitiesExclusionSql('comm')}
     `;
 
     const community = await adapter.queryOne(query, [id, id]);
@@ -95,10 +95,7 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ error: 'Community not found' });
     }
 
-    // Fix broken Unsplash image
-    if (community.id === 'comm_blr_sports' || community.image_url?.includes('photo-1529900245534-47fbf82a472c')) {
-      community.image_url = 'https://images.unsplash.com/photo-1574629810360-7efbbe195018?w=800&auto=format&fit=crop&q=80';
-    }
+    community.image_url = repairCommunityImageUrl(community.image_url);
 
     // Check if current user is member
     let isMember = false;
@@ -121,23 +118,7 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
       JOIN venues v ON e.venue_id = v.id
       WHERE (e.city_id = ? OR e.category = ?)
         AND e.status IN ('published', 'live')
-        AND e.id NOT IN (
-          'evt_0c60a236b34b4a0d',
-          'evt_79dc1916bb254db6',
-          'evt_6c9c72169c6540',
-          'evt_pune_draft_02',
-          'evt_pune_cafe_04',
-          'evt_mum_acoustic_08',
-          'evt_hyd_sports_03',
-          'evt_pune_trek_06',
-          'evt_blr_futsal_07',
-          'evt_hyd_cinema_05',
-          'evt_hyd_founders_09',
-          'evt_b19f40e669fa49',
-          'evt_hyd_auction_01',
-          'evt_hyd_past_10'
-        )
-        AND e.title NOT LIKE '%Phase 6 Ops%'
+        AND ${getEventsExclusionSql('e')}
         AND e.title NOT LIKE '%Safe Event%'
         AND e.description NOT LIKE '%E2E%'
       ORDER BY e.is_flagship DESC, e.event_date ASC
@@ -176,13 +157,15 @@ router.post('/:id/join', requireAuth, async (req: AuthRequest, res: Response) =>
       await adapter.execute(`
         INSERT INTO community_members (id, community_id, user_id, role)
         VALUES (?, ?, ?, 'member')
-        ON CONFLICT (id) DO NOTHING
+        ON CONFLICT (community_id, user_id) DO NOTHING
       `, [membershipId, community.id, userId]);
     }
 
     const updatedTotal = await adapter.queryOne<{ total: number }>(`
-      SELECT (comm.member_count + (SELECT COUNT(*) FROM community_members WHERE community_id = comm.id)) as total
-      FROM communities comm WHERE comm.id = ?
+      SELECT COUNT(*) as total
+      FROM community_members cm
+      JOIN users u ON cm.user_id = u.id
+      WHERE cm.community_id = ? AND ${getUsersExclusionSql('u')}
     `, [community.id]);
 
     return res.json({
@@ -211,8 +194,10 @@ router.post('/:id/leave', requireAuth, async (req: AuthRequest, res: Response) =
     await adapter.execute(`DELETE FROM community_members WHERE community_id = ? AND user_id = ?`, [community.id, userId]);
 
     const updatedTotal = await adapter.queryOne<{ total: number }>(`
-      SELECT (comm.member_count + (SELECT COUNT(*) FROM community_members WHERE community_id = comm.id)) as total
-      FROM communities comm WHERE comm.id = ?
+      SELECT COUNT(*) as total
+      FROM community_members cm
+      JOIN users u ON cm.user_id = u.id
+      WHERE cm.community_id = ? AND ${getUsersExclusionSql('u')}
     `, [community.id]);
 
     return res.json({

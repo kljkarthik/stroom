@@ -55,7 +55,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onBackToHome, intendedDestin
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-stroom-ivory relative overflow-hidden">
+    <main className="min-h-screen flex items-center justify-center p-4 bg-stroom-ivory relative overflow-hidden">
       {/* Ambient background glows */}
       <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-stroom-orange/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-stroom-deep/10 rounded-full blur-3xl pointer-events-none" />
@@ -101,9 +101,9 @@ export const AuthView: React.FC<AuthViewProps> = ({ onBackToHome, intendedDestin
         {/* Auth Form Card */}
         <div className="p-6 sm:p-8 rounded-3xl bg-white border border-stroom-borderLight shadow-brand">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-black text-stroom-black font-display">
+            <h1 className="text-xl font-black text-stroom-black font-display">
               {isRegistering ? 'Join STROOM' : 'Sign In to STROOM'}
-            </h2>
+            </h1>
             <button
               type="button"
               onClick={() => {
@@ -126,12 +126,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onBackToHome, intendedDestin
           <form onSubmit={handleSubmit} className="space-y-4">
             {isRegistering && (
               <div>
-                <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                <label htmlFor="auth-full-name" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                   Full Name
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                   <input
+                    id="auth-full-name"
                     type="text"
                     required
                     value={fullName}
@@ -144,12 +145,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onBackToHome, intendedDestin
             )}
 
             <div>
-              <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+              <label htmlFor="auth-email" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                 Email Address
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                 <input
+                  id="auth-email"
                   type="email"
                   required
                   value={email}
@@ -161,12 +163,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onBackToHome, intendedDestin
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+              <label htmlFor="auth-password" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                 Password
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                 <input
+                  id="auth-password"
                   type={showPassword ? "text" : "password"}
                   required
                   value={password}
@@ -202,6 +205,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ onBackToHome, intendedDestin
           "Strangers Today. Stories Tomorrow." • STROOM Community Platform
         </p>
       </div>
-    </div>
+    </main>
   );
 };

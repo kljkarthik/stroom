@@ -36,8 +36,10 @@ import {
   User
 } from 'lucide-react';
 import { isUploadedPhoto } from '../../utils/avatarUtils';
+import { generateQrDataUrl, downloadEventPassPng } from '../../utils/qrPassUtils';
 
 interface ParticipantDashboardProps {
+  initialSubTab?: ParticipantHubTab;
   onExploreEvents?: () => void;
   onTriggerQuiz?: () => void;
   onGoToCommunities?: () => void;
@@ -48,6 +50,7 @@ interface ParticipantDashboardProps {
 export type ParticipantHubTab = 'overview' | 'events' | 'communities' | 'passport' | 'studio' | 'activity';
 
 export const ParticipantDashboard: React.FC<ParticipantDashboardProps> = ({
+  initialSubTab = 'overview',
   onExploreEvents,
   onTriggerQuiz,
   onGoToCommunities,
@@ -57,7 +60,11 @@ export const ParticipantDashboard: React.FC<ParticipantDashboardProps> = ({
   const { user } = useAuth();
 
   // Active Hub Tab
-  const [activeTab, setActiveTab] = useState<ParticipantHubTab>('overview');
+  const [activeTab, setActiveTab] = useState<ParticipantHubTab>(initialSubTab);
+
+  useEffect(() => {
+    setActiveTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Backend state
   const [profileData, setProfileData] = useState<any | null>(null);
@@ -66,7 +73,20 @@ export const ParticipantDashboard: React.FC<ParticipantDashboardProps> = ({
 
   // Modals & Popups
   const [selectedPassForQR, setSelectedPassForQR] = useState<any | null>(null);
+  const [selectedPassQrDataUrl, setSelectedPassQrDataUrl] = useState<string>('');
+  const [passDownloadMsg, setPassDownloadMsg] = useState<string | null>(null);
   const [previewMemberId, setPreviewMemberId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPassDownloadMsg(null);
+    if (selectedPassForQR?.qr_token || selectedPassForQR?.pass_code) {
+      generateQrDataUrl(selectedPassForQR.qr_token || selectedPassForQR.pass_code, 180)
+        .then(setSelectedPassQrDataUrl)
+        .catch(() => setSelectedPassQrDataUrl(''));
+    } else {
+      setSelectedPassQrDataUrl('');
+    }
+  }, [selectedPassForQR]);
 
   // Filters for Event History
   const [historyCategoryFilter, setHistoryCategoryFilter] = useState<string>('all');
@@ -877,8 +897,16 @@ export const ParticipantDashboard: React.FC<ParticipantDashboardProps> = ({
             </div>
 
             {/* QR Code Container */}
-            <div className="p-4 rounded-2xl bg-stroom-ivory border-2 border-dashed border-stroom-charcoal/30 flex flex-col items-center justify-center mx-auto w-48 h-48">
-              <QrCode className="w-32 h-32 text-stroom-black" />
+            <div className="p-4 rounded-2xl bg-stroom-ivory border-2 border-dashed border-stroom-charcoal/30 flex flex-col items-center justify-center mx-auto w-52 h-52">
+              {selectedPassQrDataUrl ? (
+                <img
+                  src={selectedPassQrDataUrl}
+                  alt={`Entry QR Pass ${selectedPassForQR.pass_code}`}
+                  className="w-36 h-36 object-contain rounded"
+                />
+              ) : (
+                <QrCode className="w-32 h-32 text-stroom-black" />
+              )}
               <span className="font-mono text-xs font-black tracking-widest text-stroom-deep mt-2">
                 {selectedPassForQR.pass_code}
               </span>
@@ -892,15 +920,34 @@ export const ParticipantDashboard: React.FC<ParticipantDashboardProps> = ({
               </p>
             </div>
 
+            {passDownloadMsg && (
+              <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                {passDownloadMsg}
+              </p>
+            )}
+
             <div className="flex items-center gap-2 pt-2">
               <button
-                onClick={() => {
-                  alert(`Digital Pass ${selectedPassForQR.pass_code} saved to device offline.`);
-                  setSelectedPassForQR(null);
+                type="button"
+                onClick={async () => {
+                  const ok = await downloadEventPassPng({
+                    passCode: selectedPassForQR.pass_code,
+                    qrToken: selectedPassForQR.qr_token || selectedPassForQR.pass_code,
+                    eventTitle: selectedPassForQR.title,
+                    eventDate: selectedPassForQR.event_date,
+                    eventTime: selectedPassForQR.event_time,
+                    city: selectedPassForQR.city_name,
+                    venue: selectedPassForQR.venue_name,
+                    attendeeName: displayName,
+                  });
+                  if (ok) {
+                    setPassDownloadMsg(`Pass ${selectedPassForQR.pass_code} PNG downloaded cleanly.`);
+                  }
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-stroom-black text-white text-xs font-black hover:bg-stone-800"
+                className="flex-1 py-2.5 rounded-xl bg-stroom-black text-white text-xs font-black hover:bg-stone-800 flex items-center justify-center gap-1.5"
               >
-                Save Offline
+                <Download className="w-3.5 h-3.5 text-stroom-orange" />
+                <span>Download Pass</span>
               </button>
               <button
                 onClick={() => handleCancelPass(selectedPassForQR.pass_id)}

@@ -11,6 +11,7 @@ import express from 'express';
 import authRouter from '../server/routes/auth';
 import adminRouter from '../server/routes/admin';
 import { getDatabaseAdapter, setDatabaseAdapter, resetDatabaseAdapter } from '../server/db/adapter';
+import { hashPassword } from '../server/db/database';
 import { SqliteAdapter } from '../server/db/sqliteAdapter';
 import { PostgresAdapter } from '../server/db/postgresAdapter';
 
@@ -113,6 +114,14 @@ async function runBatch6Tests() {
   fs.copyFileSync(path.resolve(process.cwd(), 'data', 'test_temp.db'), disposableDbPath);
 
   const sqliteRaw = new Database(disposableDbPath);
+  const uColsB6 = sqliteRaw.prepare('PRAGMA table_info(users)').all().map((c: any) => c.name);
+  if (!uColsB6.includes('token_version')) {
+    sqliteRaw.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+  }
+  sqliteRaw.prepare(`
+    INSERT OR REPLACE INTO users (id, email, password_hash, full_name, role, account_status, onboarding_status, token_version)
+    VALUES ('usr_qa_b6_sa', 'qa_b6_sa@qa.stroom.invalid', ?, 'QA Batch6 SuperAdmin', 'super_admin', 'active', 'COMPLETED', 0)
+  `).run(hashPassword('Admin@123'));
   const sqliteAdapter = new SqliteAdapter(sqliteRaw);
   const app = createApp();
   const client = new TestClient(app);
@@ -131,9 +140,9 @@ async function runBatch6Tests() {
     assert(healthRes.body.database === 'connected', 'Database reported connected');
     pass('GET /api/health verifies live database connectivity');
 
-    // 2. Admin Login
+    // 2. Super Admin Login (holds settings.manage & full admin permissions under BUG-014 RBAC matrix)
     const loginRes = await client.req('POST', '/api/auth/login', {
-      body: { email: 'admin@stroom.app', password: 'Admin@123' }
+      body: { email: 'qa_b6_sa@qa.stroom.invalid', password: 'Admin@123' }
     });
     assert(loginRes.status === 200, 'Admin login succeeded on SQLite');
     const adminToken = loginRes.body.token;
@@ -207,9 +216,9 @@ async function runBatch6Tests() {
       assert(pgHealthRes.body.database === 'connected', 'Database reported connected');
       pass('Neon PostgreSQL: GET /api/health verified live connection');
 
-      // Admin Login on PostgreSQL
+      // Super Admin Login on PostgreSQL
       const pgLogin = await client.req('POST', '/api/auth/login', {
-        body: { email: 'admin@stroom.app', password: 'Admin@123' }
+        body: { email: 'qa_pg_sa@qa.stroom.invalid', password: 'Admin@123' }
       });
       assert(pgLogin.status === 200, 'PostgreSQL Admin login returns 200');
       const pgToken = pgLogin.body.token;

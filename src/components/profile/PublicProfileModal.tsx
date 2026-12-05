@@ -25,13 +25,22 @@ interface PublicProfileModalProps {
   memberIdOrId: string;
   isOpen: boolean;
   onClose: () => void;
+  privacyFlags?: {
+    showCity?: boolean;
+    showStamps?: boolean;
+    showBadges?: boolean;
+  };
 }
 
 export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   memberIdOrId,
   isOpen,
   onClose,
+  privacyFlags,
 }) => {
+  const showCity = privacyFlags?.showCity !== false;
+  const showStamps = privacyFlags?.showStamps !== false;
+  const showBadges = privacyFlags?.showBadges !== false;
   const [loading, setLoading] = useState<boolean>(true);
   const [profile, setProfile] = useState<any | null>(null);
   const [isPrivate, setIsPrivate] = useState<boolean>(false);
@@ -155,7 +164,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
                       <span className="text-[10px] font-mono font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-stroom-orange/15 text-stroom-deep border border-stroom-orange/30">
                         {profile.memberId}
                       </span>
-                      {profile.city && (
+                      {showCity && profile.city && (
                         <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700">
                           {profile.city}
                         </span>
@@ -209,7 +218,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
               )}
 
               {/* Verified Event Stamps */}
-              {profile.stamps && profile.stamps.length > 0 && (
+              {showStamps && profile.stamps && profile.stamps.length > 0 && (
                 <div className="space-y-2 pt-2 border-t border-stroom-borderLight">
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-black uppercase tracking-wider text-stroom-black flex items-center gap-1.5">
@@ -245,7 +254,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
               )}
 
               {/* Unlocked Achievements */}
-              {profile.achievements && profile.achievements.length > 0 && (
+              {showBadges && profile.achievements && profile.achievements.length > 0 && (
                 <div className="space-y-2 pt-2 border-t border-stroom-borderLight">
                   <h4 className="text-xs font-black uppercase tracking-wider text-stroom-black flex items-center gap-1.5">
                     <Trophy className="w-3.5 h-3.5 text-stroom-orange" />

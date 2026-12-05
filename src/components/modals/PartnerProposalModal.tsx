@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { StroomLogo } from '../common/StroomLogo';
 import { api } from '../../services/api';
+import { useDialogA11y } from '../../hooks/useDialogA11y';
 import {
   X,
   Building2,
@@ -23,13 +24,14 @@ interface PartnerProposalModalProps {
 }
 
 export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOpen, onClose }) => {
+  const defaultDate = new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
   const [formData, setFormData] = useState({
     businessName: '',
     venueType: 'Artisanal Cafe & Lounge',
     city: 'Hyderabad',
-    cityId: 'city-hyd',
     address: '',
     capacity: 60,
+    proposedDate: defaultDate,
     contactPerson: '',
     email: '',
     phone: '',
@@ -39,6 +41,13 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogA11y(isOpen, dialogRef, () => {
+    setIsSuccess(false);
+    setErrorMessage(null);
+    onClose();
+  });
 
   if (!isOpen) return null;
 
@@ -48,17 +57,23 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
     setErrorMessage(null);
 
     try {
-      const cityId = formData.city === 'Hyderabad' ? 'city-hyd' : formData.city === 'Pune' ? 'city-pune' : 'city-blr';
+      const perksSummary = [
+        formData.address ? `Address: ${formData.address}` : '',
+        formData.proposalNotes.trim(),
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
       const res = await api.submitProposal({
-        business_name: formData.businessName,
-        venue_type: formData.venueType,
-        city_id: cityId,
-        address: formData.address,
-        capacity: Number(formData.capacity),
-        contact_person: formData.contactPerson,
-        email: formData.email,
-        phone: formData.phone,
-        proposal_notes: formData.proposalNotes,
+        proposer_name: formData.contactPerson.trim(),
+        proposer_email: formData.email.trim(),
+        proposer_phone: formData.phone.trim(),
+        venue_name: formData.businessName.trim(),
+        city: formData.city,
+        event_type: formData.venueType,
+        proposed_date: formData.proposedDate || defaultDate,
+        expected_attendees: Number(formData.capacity) || 60,
+        perks_offered: perksSummary || 'Reserved seating & community collaboration',
       });
 
       if (res && (res.proposalId || (res as any).success)) {
@@ -80,26 +95,37 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-2xl bg-stroom-ivory rounded-3xl border border-stroom-orange/20 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="partner-proposal-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm animate-fade-in"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="relative w-full max-w-2xl bg-stroom-ivory rounded-3xl border border-stroom-orange/20 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+      >
         {/* Header Ribbon */}
         <div className="bg-gradient-to-r from-stroom-black via-stroom-charcoal to-stroom-black p-6 text-white relative shrink-0">
           <button
+            type="button"
+            aria-label="Close Partner Proposal modal"
             onClick={handleReset}
             className="absolute top-5 right-5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 pr-10">
             <StroomLogo variant="light" size="sm" showSubtitle={false} />
             <div className="h-5 w-px bg-white/20" />
-            <span className="text-xs font-bold uppercase tracking-wider text-stroom-orange">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-stroom-orange">
               Café & Venue Partnership
             </span>
           </div>
-          <h3 className="text-xl font-extrabold mt-3 text-white">
+          <h2 id="partner-proposal-modal-title" className="text-xl font-extrabold mt-3 text-white pr-8">
             Partner With STROOM
-          </h3>
+          </h2>
           <p className="text-xs text-stroom-cream/80 mt-1">
             Turn your space into a high-energy community hub. Host verified turf games, gaming nights, and social mixers.
           </p>
@@ -118,12 +144,13 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="partner-modal-venue" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Venue / Business Name
                   </label>
                   <div className="relative">
                     <Building2 className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="partner-modal-venue"
                       type="text"
                       required
                       placeholder="e.g. Third Wave Coffee Roasters"
@@ -135,10 +162,11 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="partner-modal-type" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Venue Type
                   </label>
                   <select
+                    id="partner-modal-type"
                     value={formData.venueType}
                     onChange={(e) => setFormData({ ...formData, venueType: e.target.value })}
                     className="w-full px-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
@@ -154,10 +182,11 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="partner-modal-city" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Launch City
                   </label>
                   <select
+                    id="partner-modal-city"
                     value={formData.city}
                     onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                     className="w-full px-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
@@ -170,12 +199,13 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="partner-modal-capacity" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Seating / Max Capacity
                   </label>
                   <div className="relative">
                     <Users className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="partner-modal-capacity"
                       type="number"
                       required
                       min={10}
@@ -188,31 +218,52 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
-                  Full Venue Address / Area
-                </label>
-                <div className="relative">
-                  <MapPin className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Road No. 36, Jubilee Hills, Hyderabad"
-                    value={formData.address}
-                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
-                  />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="partner-modal-address" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                    Full Venue Address / Area
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
+                    <input
+                      id="partner-modal-address"
+                      type="text"
+                      required
+                      placeholder="e.g. Road No. 36, Jubilee Hills, Hyderabad"
+                      value={formData.address}
+                      onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="partner-modal-date" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                    Target Launch Date
+                  </label>
+                  <div className="relative">
+                    <Calendar className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
+                    <input
+                      id="partner-modal-date"
+                      type="date"
+                      required
+                      value={formData.proposedDate}
+                      onChange={(e) => setFormData({ ...formData, proposedDate: e.target.value })}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
+                    />
+                  </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="partner-modal-contact" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Contact Person
                   </label>
                   <div className="relative">
                     <User className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="partner-modal-contact"
                       type="text"
                       required
                       placeholder="Manager Name"
@@ -224,12 +275,13 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="partner-modal-email" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Work Email
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="partner-modal-email"
                       type="email"
                       required
                       placeholder="events@venue.com"
@@ -241,12 +293,13 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="partner-modal-phone" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Phone / WhatsApp
                   </label>
                   <div className="relative">
                     <Phone className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="partner-modal-phone"
                       type="tel"
                       required
                       placeholder="+91 98765 00000"
@@ -259,10 +312,11 @@ export const PartnerProposalModal: React.FC<PartnerProposalModalProps> = ({ isOp
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                <label htmlFor="partner-modal-notes" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                   Collaboration Notes / Amenities Available (AV, Projector, Sound, Food Menu)
                 </label>
                 <textarea
+                  id="partner-modal-notes"
                   rows={3}
                   placeholder="Tell us about your audio-visual setup, high-speed Wi-Fi, projector screens, or special community discounts you would like to offer..."
                   value={formData.proposalNotes}

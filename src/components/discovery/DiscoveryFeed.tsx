@@ -234,6 +234,9 @@ export const DiscoveryFeed: React.FC<DiscoveryFeedProps> = ({ onStartQuiz }) => 
                       src={item.image_url}
                       alt={item.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = 'https://images.unsplash.com/photo-1543269865-cbf427effbad?w=800&auto=format&fit=crop&q=80';
+                      }}
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-stroom-black/80 via-transparent to-transparent" />
 

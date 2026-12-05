@@ -72,7 +72,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-stroom-cream text-stroom-orange flex items-center justify-center mb-3">
               <Users className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black text-stroom-black uppercase">Meet New People</h3>
+            <h2 className="text-base font-black text-stroom-black uppercase">Meet New People</h2>
             <p className="mt-2 text-xs text-stroom-charcoal/80 font-medium leading-relaxed">
               Step outside existing social silos and connect with vibrant individuals in your neighborhood.
             </p>
@@ -82,7 +82,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-stroom-cream text-stroom-orange flex items-center justify-center mb-3">
               <Target className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black text-stroom-black uppercase">Discover Common Interests</h3>
+            <h2 className="text-base font-black text-stroom-black uppercase">Discover Common Interests</h2>
             <p className="mt-2 text-xs text-stroom-charcoal/80 font-medium leading-relaxed">
               Bond naturally over turf sports, board games, cinema, cafes, and outdoor thrills.
             </p>
@@ -92,7 +92,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-stroom-cream text-stroom-orange flex items-center justify-center mb-3">
               <Handshake className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black text-stroom-black uppercase">Build Real Connections</h3>
+            <h2 className="text-base font-black text-stroom-black uppercase">Build Real Connections</h2>
             <p className="mt-2 text-xs text-stroom-charcoal/80 font-medium leading-relaxed">
               No awkward small talk or digital screen fatigue. In-person engagement creates genuine warmth.
             </p>
@@ -102,7 +102,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-stroom-cream text-stroom-orange flex items-center justify-center mb-3">
               <Heart className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black text-stroom-black uppercase">Turn Meetups into Friendships</h3>
+            <h2 className="text-base font-black text-stroom-black uppercase">Turn Meetups into Friendships</h2>
             <p className="mt-2 text-xs text-stroom-charcoal/80 font-medium leading-relaxed">
               What starts as strangers sitting across a table turns into lifelong memories and stories.
             </p>

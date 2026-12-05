@@ -49,8 +49,8 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
   const [showShareToast, setShowShareToast] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
 
-  const fetchEventDetails = async () => {
-    setIsLoading(true);
+  const fetchEventDetails = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     setError(null);
     try {
       const res = await api.getEvent(eventId);
@@ -219,6 +219,9 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
             src={event.image_url}
             alt={event.title}
             className="w-full h-full object-cover opacity-60"
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).src = 'https://images.unsplash.com/photo-1511632765486-a01980e01a18?w=800&auto=format&fit=crop&q=80';
+            }}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-stroom-black via-stroom-black/40 to-transparent" />
         </div>
@@ -446,7 +449,7 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
                   <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
                     <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto mb-2" />
                     <p className="text-xs font-black text-emerald-900 uppercase">You are registered!</p>
-                    <p className="text-[11px] text-emerald-700 font-medium mt-1">Pass Code: {userRegistration.id.slice(0, 10).toUpperCase()}</p>
+                    <p className="text-[11px] text-emerald-700 font-medium mt-1">Pass Code: {userRegistration.pass_code || userRegistration.id.slice(0, 10).toUpperCase()}</p>
                     {onGoToParticipant && (
                       <button
                         onClick={onGoToParticipant}
@@ -533,7 +536,7 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
         onClose={() => setIsModalOpen(false)}
         onOpenAuth={onOpenAuth}
         onRegistrationSuccess={() => {
-          fetchEventDetails();
+          fetchEventDetails(true);
         }}
       />
     </div>

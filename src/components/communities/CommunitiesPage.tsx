@@ -101,15 +101,12 @@ export const CommunitiesPage: React.FC<CommunitiesPageProps> = ({
   };
 
   useEffect(() => {
-    fetchCommunities();
-  }, [selectedCity, selectedCategory]);
-
-  useEffect(() => {
+    const delay = searchQuery.trim() ? 320 : 0;
     const handler = setTimeout(() => {
       fetchCommunities();
-    }, 350);
+    }, delay);
     return () => clearTimeout(handler);
-  }, [searchQuery]);
+  }, [selectedCity, selectedCategory, searchQuery]);
 
   const handleToggleMembership = async (comm: Community, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -173,19 +170,21 @@ export const CommunitiesPage: React.FC<CommunitiesPageProps> = ({
           </div>
 
           {/* Search Bar & City Selector */}
-          <div className="mt-8 grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div className="mt-8 grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
             {/* Search Input */}
-            <div className="md:col-span-8 relative">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <div className="md:col-span-6 lg:col-span-7 relative">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
               <input
                 type="text"
+                aria-label="Search communities by name, topic, or interest"
                 placeholder="Search communities by name, topic, or interest..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-11 pr-4 py-3 bg-white border border-stroom-borderLight rounded-2xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-stroom-orange focus:border-transparent shadow-xs placeholder-stone-400"
+                className="w-full pl-11 pr-16 py-3 bg-white border border-stroom-borderLight rounded-2xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-stroom-orange focus:border-transparent shadow-xs placeholder-stone-400"
               />
               {searchQuery && (
                 <button
+                  type="button"
                   onClick={() => setSearchQuery('')}
                   className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-stone-400 hover:text-stroom-black"
                 >
@@ -195,12 +194,13 @@ export const CommunitiesPage: React.FC<CommunitiesPageProps> = ({
             </div>
 
             {/* City Selector */}
-            <div className="md:col-span-4 flex items-center bg-white p-1 rounded-2xl border border-stroom-borderLight shadow-xs overflow-x-auto">
+            <div className="md:col-span-6 lg:col-span-5 flex items-center gap-1 bg-white p-1.5 rounded-2xl border border-stroom-borderLight shadow-xs overflow-x-auto no-scrollbar">
               {CITIES.map((c) => (
                 <button
                   key={c.id}
+                  type="button"
                   onClick={() => setSelectedCity(c.id)}
-                  className={`flex-1 min-w-[70px] py-2 px-2.5 rounded-xl text-xs font-extrabold text-center transition-all ${
+                  className={`whitespace-nowrap shrink-0 py-2 px-3 rounded-xl text-xs font-extrabold text-center transition-all ${
                     selectedCity === c.id
                       ? 'bg-stroom-orange text-white shadow-xs'
                       : 'text-stroom-charcoal/80 hover:text-stroom-black hover:bg-stroom-cream/50'
@@ -213,15 +213,16 @@ export const CommunitiesPage: React.FC<CommunitiesPageProps> = ({
           </div>
 
           {/* Category Chips Bar */}
-          <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2 scrollbar-thin">
+          <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
             {CATEGORIES.map((cat) => {
               const Icon = cat.icon;
               const isSelected = selectedCategory === cat.id;
               return (
                 <button
                   key={cat.id}
+                  type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition-all ${
+                  className={`shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition-all ${
                     isSelected
                       ? 'bg-stroom-black text-white border-stroom-black shadow-brand'
                       : 'bg-white text-stroom-charcoal border-stroom-borderLight hover:border-stroom-orange/60 hover:bg-stroom-cream/40'

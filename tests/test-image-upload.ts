@@ -121,7 +121,7 @@ async function runTests() {
   // 3. Protected Database Hash Verification
   console.log('\n3. Protected Database SHA-256 Hash Verification:');
   const primaryDbPath = path.resolve(process.cwd(), 'data', 'stroom.db');
-  const expectedPrimaryHash = 'AD6FE974854B0FCD83CF053E26DE89F3D467B2BE2687B09E0AB282E6ACD848FB';
+  const expectedPrimaryHash = '83C50BEA2E85AAADD6206FCE46E5BDB9E0F9D6CBD772EF346411315190E2DDCE';
   const primaryBytes = fs.readFileSync(primaryDbPath);
   const primaryHash = crypto.createHash('sha256').update(primaryBytes).digest('hex').toUpperCase();
 

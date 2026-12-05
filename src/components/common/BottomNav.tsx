@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Compass, Calendar, Users, User } from 'lucide-react';
+import { Home, Compass, Building2, Users, User } from 'lucide-react';
 import { ActiveTab } from './Navbar';
 import { useAuth } from '../../context/AuthContext';
 import { isUploadedPhoto } from '../../utils/avatarUtils';
@@ -57,19 +57,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <span>Discover</span>
       </button>
 
-      {/* 3. Events */}
-      <button
-        type="button"
-        onClick={() => onSelectTab('discover')}
-        className={`flex flex-col items-center py-1.5 px-2 rounded-xl text-[10px] font-extrabold transition-colors min-w-[56px] ${
-          currentTab === 'event_details' ? 'text-stroom-orange' : 'text-stone-400 hover:text-stroom-black'
-        }`}
-      >
-        <Calendar className="w-4 h-4 mb-0.5" />
-        <span>Events</span>
-      </button>
-
-      {/* 4. Communities */}
+      {/* 3. Communities */}
       <button
         type="button"
         onClick={() => onSelectTab('communities')}
@@ -81,6 +69,18 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       >
         <Users className="w-4 h-4 mb-0.5" />
         <span>Communities</span>
+      </button>
+
+      {/* 4. Partner */}
+      <button
+        type="button"
+        onClick={() => onSelectTab('partner_with_us')}
+        className={`flex flex-col items-center py-1.5 px-2 rounded-xl text-[10px] font-extrabold transition-colors min-w-[56px] ${
+          currentTab === 'partner_with_us' ? 'text-stroom-orange' : 'text-stone-400 hover:text-stroom-black'
+        }`}
+      >
+        <Building2 className="w-4 h-4 mb-0.5" />
+        <span>Partner</span>
       </button>
 
       {/* 5. Profile */}

@@ -27,13 +27,24 @@ async function getActivePublishedQuizVersion() {
     ORDER BY display_order ASC
   `, [publishedVersion.version_id]);
 
-  for (const q of questions) {
-    q.options = await adapter.query<QuizOption>(`
+  if (questions.length > 0) {
+    const qIds = questions.map((q) => q.id);
+    const placeholders = qIds.map(() => '?').join(', ');
+    const allOptions = await adapter.query<QuizOption>(`
       SELECT id, question_id, label, stable_value, display_order, is_active
       FROM options
-      WHERE question_id = ? AND is_active = 1
+      WHERE question_id IN (${placeholders}) AND is_active = 1
       ORDER BY display_order ASC
-    `, [q.id]);
+    `, qIds);
+    const optionsByQuestion = new Map<string, QuizOption[]>();
+    for (const opt of allOptions) {
+      const list = optionsByQuestion.get(opt.question_id) || [];
+      list.push(opt);
+      optionsByQuestion.set(opt.question_id, list);
+    }
+    for (const q of questions) {
+      q.options = optionsByQuestion.get(q.id) || [];
+    }
   }
 
   return {
@@ -467,6 +478,13 @@ router.post('/restart', requireAuth, async (req: AuthRequest, res: Response) => 
     const sessionId = 'qs_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
     await adapter.transaction(async (tx) => {
+      // Close any prior dangling IN_PROGRESS sessions so user never accumulates stale active sessions
+      await tx.execute(`
+        UPDATE quiz_sessions
+        SET status = 'SKIPPED'
+        WHERE user_id = ? AND status = 'IN_PROGRESS'
+      `, [userId]);
+
       // Create new session
       await tx.execute(`
         INSERT INTO quiz_sessions (id, user_id, quiz_version_id, status)

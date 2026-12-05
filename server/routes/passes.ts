@@ -1,11 +1,22 @@
 import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { getDatabaseAdapter } from '../db/adapter';
-import { requireAuth, requirePermission, AuthRequest } from '../middleware/auth';
+import { requireAuth, optionalAuth, requirePermission, AuthRequest } from '../middleware/auth';
+import { hasPermission } from '../services/rbacService';
 import { EventRegistration } from '../types';
 import { evaluateUserAchievements, createNotification, logActivity } from '../services/memberService';
+import { getEventsExclusionSql } from '../services/productionSafetyFilter';
+import { sendSafeServerError } from '../services/securityService';
+import { createRateLimiter } from '../middleware/rateLimit';
+import { config } from '../config/env';
 
 const router = Router();
+const passVerifyRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: () => (config.isTest ? 500 : 40),
+  keyPrefix: 'pass_verify',
+  message: 'Too many pass verification requests. Please wait a moment.',
+});
 
 // 1. GET authenticated user's digital entry passes
 router.get('/my-passes', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -33,6 +44,7 @@ router.get('/my-passes', requireAuth, async (req: AuthRequest, res: Response) =>
       JOIN venues v ON e.venue_id = v.id
       JOIN users u ON r.user_id = u.id
       WHERE r.user_id = ?
+        AND ${getEventsExclusionSql('e')}
       ORDER BY r.created_at DESC
     `, [userId]);
 
@@ -42,13 +54,16 @@ router.get('/my-passes', requireAuth, async (req: AuthRequest, res: Response) =>
   }
 });
 
-// 2. GET Verify QR token (Door Scanner or attendee badge check)
-router.get('/verify/:token', async (req, res) => {
+// 2. GET Verify QR token (Full PII & token restricted to check-in staff / owner; minimal non-sensitive status otherwise)
+router.get('/verify/:token', passVerifyRateLimiter, optionalAuth, async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const { token } = req.params;
+    const token = (req.params.token || '').trim();
+    if (!token || token.length < 6 || token.length > 128) {
+      return res.status(400).json({ valid: false, error: 'Invalid pass verification token format' });
+    }
 
-    const pass = await adapter.queryOne<EventRegistration>(`
+    const pass = await adapter.queryOne<EventRegistration & Record<string, any>>(`
       SELECT
         r.*,
         e.title as event_title,
@@ -63,22 +78,50 @@ router.get('/verify/:token', async (req, res) => {
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
       JOIN users u ON r.user_id = u.id
-      WHERE r.qr_token = ? OR r.pass_code = ?
+      WHERE (r.qr_token = ? OR r.pass_code = ?)
+        AND ${getEventsExclusionSql('e')}
     `, [token, token]);
 
     if (!pass) {
       return res.status(404).json({ valid: false, error: 'Invalid QR Pass or Pass Code' });
     }
 
+    const isAuthorizedInspector =
+      Boolean(req.user) &&
+      (hasPermission(req.user!.role, 'checkin.access') || pass.user_id === req.user!.id);
+    const isCancelled = pass.checkin_status === 'cancelled';
+
+    if (isAuthorizedInspector) {
+      return res.json({
+        success: true,
+        valid: !isCancelled,
+        pass,
+        registration: pass,
+        isCheckedIn: pass.checkin_status === 'checked_in',
+      });
+    }
+
+    // Minimal non-sensitive response for unauthenticated or non-owner requests (zero PII, zero internal IDs/qr_token)
+    const publicPassSummary = {
+      pass_code: pass.pass_code,
+      seat_tier: pass.seat_tier,
+      checkin_status: pass.checkin_status,
+      event_title: pass.event_title,
+      event_date: pass.event_date,
+      event_time: pass.event_time,
+      city_name: pass.city_name,
+      venue_name: pass.venue_name,
+    };
+
     return res.json({
       success: true,
-      valid: true,
-      pass,
-      registration: pass,
+      valid: !isCancelled,
+      pass: publicPassSummary,
+      registration: publicPassSummary,
       isCheckedIn: pass.checkin_status === 'checked_in',
     });
   } catch (err: any) {
-    return res.status(500).json({ error: 'Pass verification failed' });
+    return sendSafeServerError(res, err, 'Pass verification failed');
   }
 });
 
@@ -94,7 +137,8 @@ router.post('/check-in', requireAuth, requirePermission('checkin.access'), async
       JOIN events e ON r.event_id = e.id
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
-      WHERE r.qr_token = ? OR r.pass_code = ?
+      WHERE (r.qr_token = ? OR r.pass_code = ?)
+        AND ${getEventsExclusionSql('e')}
     `, [qr_token || '', pass_code || '']);
 
     if (!pass) {
@@ -177,7 +221,7 @@ router.post('/check-in', requireAuth, requirePermission('checkin.access'), async
       newAchievements: newlyUnlocked,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to process door check-in');
   }
 });
 
@@ -187,7 +231,7 @@ router.post('/:id/cancel', requireAuth, async (req: AuthRequest, res: Response) 
     const adapter = getDatabaseAdapter();
     const { id } = req.params;
     const userId = req.user!.id;
-    const isAdmin = ['admin', 'super_admin'].includes(req.user!.role);
+    const isAdmin = hasPermission(req.user!.role, 'registrations.manage');
 
     const pass = await adapter.queryOne<any>(`
       SELECT r.*, e.title as event_title, e.seats_booked
@@ -212,10 +256,24 @@ router.post('/:id/cancel', requireAuth, async (req: AuthRequest, res: Response) 
       return res.status(400).json({ error: 'Pass has already been cancelled.' });
     }
 
-    await adapter.transaction(async (tx) => {
-      await tx.execute("UPDATE event_registrations SET checkin_status = 'cancelled' WHERE id = ?", [id]);
-      await tx.execute("UPDATE events SET seats_booked = CASE WHEN seats_booked > 0 THEN seats_booked - 1 ELSE 0 END WHERE id = ?", [pass.event_id]);
+    const cancelledState = await adapter.transaction(async (tx) => {
+      const cancelRes = await tx.execute(
+        "UPDATE event_registrations SET checkin_status = 'cancelled' WHERE id = ? AND checkin_status NOT IN ('cancelled', 'checked_in')",
+        [id]
+      );
+      if (cancelRes.changes === 0) {
+        return { changed: false };
+      }
+      await tx.execute(
+        'UPDATE events SET seats_booked = CASE WHEN seats_booked > 0 THEN seats_booked - 1 ELSE 0 END WHERE id = ?',
+        [pass.event_id]
+      );
+      return { changed: true };
     });
+
+    if (!cancelledState.changed) {
+      return res.status(409).json({ error: 'Pass could not be cancelled (already checked in or cancelled).' });
+    }
 
     await logActivity(
       pass.user_id,
@@ -235,7 +293,7 @@ router.post('/:id/cancel', requireAuth, async (req: AuthRequest, res: Response) 
 
     return res.json({ success: true, message: 'Registration cancelled successfully.' });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to cancel registration');
   }
 });
 

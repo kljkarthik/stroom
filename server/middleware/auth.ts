@@ -11,11 +11,16 @@ export interface AuthRequest extends Request {
   user?: User & { account_status?: string };
 }
 
-export function generateToken(user: { id: string; email: string; role: string }): string {
+export function generateToken(user: { id: string; email: string; role: string; token_version?: number }): string {
   return jwt.sign(
-    { id: user.id, email: user.email, role: user.role },
+    {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      tv: Number(user.token_version ?? 0),
+    },
     JWT_SECRET,
-    { expiresIn: '7d' }
+    { expiresIn: '7d', algorithm: 'HS256' }
   );
 }
 
@@ -27,10 +32,15 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
 
   const token = authHeader.split(' ')[1];
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { id: string; email: string; role: string };
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as {
+      id: string;
+      email: string;
+      role: string;
+      tv?: number;
+    };
     const adapter = getDatabaseAdapter();
-    const user = await adapter.queryOne<User & { account_status?: string }>(
-      'SELECT id, email, full_name, avatar_url, role, account_status, onboarding_status, created_at, updated_at FROM users WHERE id = ?',
+    const user = await adapter.queryOne<User & { account_status?: string; token_version?: number }>(
+      'SELECT id, email, full_name, avatar_url, role, account_status, onboarding_status, token_version, created_at, updated_at FROM users WHERE id = ?',
       [payload.id]
     );
 
@@ -40,6 +50,10 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
 
     if (user.account_status === 'suspended') {
       return res.status(403).json({ error: 'Account suspended. Please contact STROOM support.' });
+    }
+
+    if (Number(payload.tv ?? 0) !== Number(user.token_version ?? 0)) {
+      return res.status(401).json({ error: 'Session revoked or expired. Please sign in again.' });
     }
 
     req.user = user;
@@ -80,13 +94,22 @@ export async function optionalAuth(req: AuthRequest, res: Response, next: NextFu
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.split(' ')[1];
     try {
-      const payload = jwt.verify(token, JWT_SECRET) as { id: string; email: string; role: string };
+      const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as {
+        id: string;
+        email: string;
+        role: string;
+        tv?: number;
+      };
       const adapter = getDatabaseAdapter();
-      const user = await adapter.queryOne<User & { account_status?: string }>(
-        'SELECT id, email, full_name, avatar_url, role, account_status, onboarding_status, created_at, updated_at FROM users WHERE id = ?',
+      const user = await adapter.queryOne<User & { account_status?: string; token_version?: number }>(
+        'SELECT id, email, full_name, avatar_url, role, account_status, onboarding_status, token_version, created_at, updated_at FROM users WHERE id = ?',
         [payload.id]
       );
-      if (user && user.account_status !== 'suspended') {
+      if (
+        user &&
+        user.account_status !== 'suspended' &&
+        Number(payload.tv ?? 0) === Number(user.token_version ?? 0)
+      ) {
         req.user = user;
       }
     } catch {

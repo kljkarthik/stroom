@@ -157,16 +157,21 @@ export const ContactFaqPage: React.FC<ContactFaqPageProps> = ({
         <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mt-10">
           {/* FAQ Search */}
           <div className="relative mb-8">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <label htmlFor="faq-search-input" className="sr-only">
+              Search Frequently Asked Questions
+            </label>
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
             <input
+              id="faq-search-input"
               type="text"
               placeholder="Search questions (e.g. events, pass, refunds, solo attendees)..."
               value={faqSearch}
               onChange={(e) => setFaqSearch(e.target.value)}
-              className="w-full pl-11 pr-4 py-3 bg-white border border-stroom-borderLight rounded-2xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-stroom-orange shadow-xs"
+              className="w-full pl-11 pr-16 py-3 bg-white border border-stroom-borderLight rounded-2xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-stroom-orange shadow-xs"
             />
             {faqSearch && (
               <button
+                type="button"
                 onClick={() => setFaqSearch('')}
                 className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-stone-400 hover:text-stroom-black"
               >
@@ -194,10 +199,10 @@ export const ContactFaqPage: React.FC<ContactFaqPageProps> = ({
             <div className="space-y-8">
               {filteredCategories.map((category, catIdx) => (
                 <div key={catIdx} className="bg-white rounded-3xl p-6 sm:p-8 border border-stroom-borderLight shadow-xs">
-                  <h3 className="text-base font-black text-stroom-black uppercase tracking-wider mb-4 pb-3 border-b border-stroom-borderLight flex items-center gap-2">
+                  <h2 className="text-base font-black text-stroom-black uppercase tracking-wider mb-4 pb-3 border-b border-stroom-borderLight flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-stroom-orange" />
                     <span>{category.category}</span>
-                  </h3>
+                  </h2>
 
                   <div className="space-y-3">
                     {category.items.map((item) => {
@@ -208,6 +213,8 @@ export const ContactFaqPage: React.FC<ContactFaqPageProps> = ({
                           className="border border-stroom-borderLight/80 rounded-2xl overflow-hidden transition-all bg-stroom-ivory/30"
                         >
                           <button
+                            type="button"
+                            aria-expanded={isExpanded}
                             onClick={() => setExpandedFaqId(isExpanded ? null : item.id)}
                             className="w-full text-left px-5 py-4 flex items-center justify-between gap-4 font-black text-xs sm:text-sm text-stroom-black hover:text-stroom-orange transition-colors"
                           >
@@ -356,10 +363,11 @@ export const ContactFaqPage: React.FC<ContactFaqPageProps> = ({
 
                     <form onSubmit={handleContactSubmit} className="mt-6 space-y-4">
                       <div>
-                        <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
+                        <label htmlFor="contact-name" className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
                           Full Name *
                         </label>
                         <input
+                          id="contact-name"
                           type="text"
                           required
                           placeholder="Your Name"
@@ -370,10 +378,11 @@ export const ContactFaqPage: React.FC<ContactFaqPageProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
+                        <label htmlFor="contact-email" className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
                           Email Address *
                         </label>
                         <input
+                          id="contact-email"
                           type="email"
                           required
                           placeholder="your.email@domain.com"
@@ -384,10 +393,11 @@ export const ContactFaqPage: React.FC<ContactFaqPageProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
+                        <label htmlFor="contact-subject" className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
                           Topic / Subject *
                         </label>
                         <select
+                          id="contact-subject"
                           value={contactForm.subject}
                           onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })}
                           className="w-full px-4 py-3 rounded-xl bg-stroom-ivory/50 border border-stroom-borderLight text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-stroom-orange"
@@ -402,10 +412,11 @@ export const ContactFaqPage: React.FC<ContactFaqPageProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
+                        <label htmlFor="contact-message" className="block text-xs font-black uppercase text-stroom-charcoal mb-1">
                           Message *
                         </label>
                         <textarea
+                          id="contact-message"
                           rows={4}
                           required
                           placeholder="How can we assist you today? Provide any relevant event or registration details..."

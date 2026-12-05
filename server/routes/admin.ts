@@ -5,6 +5,7 @@ import { requireAuth, requireAdmin, requirePermission, AuthRequest } from '../mi
 import { QuizQuestion, QuizOption, QuizVersion } from '../types';
 import adminHubRouter from './adminHub';
 import { recordAuditLog } from '../services/auditService';
+import { getUsersExclusionSql } from '../services/productionSafetyFilter';
 
 const router = Router();
 
@@ -24,7 +25,7 @@ router.get('/overview', requirePermission('overview.view'), async (req: AuthRequ
     const completedSessions = (await adapter.queryOne<{ count: number }>("SELECT count(*) as count FROM quiz_sessions WHERE status = 'COMPLETED'")) || { count: 0 };
     const skippedSessions = (await adapter.queryOne<{ count: number }>("SELECT count(*) as count FROM quiz_sessions WHERE status = 'SKIPPED'")) || { count: 0 };
     const inProgressSessions = (await adapter.queryOne<{ count: number }>("SELECT count(*) as count FROM quiz_sessions WHERE status = 'IN_PROGRESS'")) || { count: 0 };
-    const totalUsers = (await adapter.queryOne<{ count: number }>('SELECT count(*) as count FROM users')) || { count: 0 };
+    const totalUsers = (await adapter.queryOne<{ count: number }>(`SELECT count(*) as count FROM users u WHERE COALESCE(u.account_status, 'active') = 'active' AND ${getUsersExclusionSql('u')}`)) || { count: 0 };
 
     const completionRate = totalSessions.count > 0
       ? Math.round((completedSessions.count / totalSessions.count) * 100)
@@ -81,16 +82,27 @@ router.get('/quizzes', requirePermission('quiz.manage'), async (req: AuthRequest
     const adapter = getDatabaseAdapter();
     const quizzes = await adapter.query<any>('SELECT * FROM quizzes ORDER BY created_at DESC');
 
-    for (const quiz of quizzes) {
-      quiz.versions = await adapter.query<any>(`
+    if (quizzes.length > 0) {
+      const quizIds = quizzes.map((q) => q.id);
+      const placeholders = quizIds.map(() => '?').join(', ');
+      const allVersions = await adapter.query<any>(`
         SELECT qv.*,
           (SELECT count(*) FROM questions WHERE quiz_version_id = qv.id) as total_questions,
           (SELECT count(*) FROM questions WHERE quiz_version_id = qv.id AND is_active = 1) as active_questions,
           (SELECT count(*) FROM quiz_sessions WHERE quiz_version_id = qv.id) as sessions_count
         FROM quiz_versions qv
-        WHERE qv.quiz_id = ?
+        WHERE qv.quiz_id IN (${placeholders})
         ORDER BY qv.version_number DESC
-      `, [quiz.id]);
+      `, quizIds);
+      const versionsByQuiz = new Map<string, any[]>();
+      for (const v of allVersions) {
+        const list = versionsByQuiz.get(v.quiz_id) || [];
+        list.push(v);
+        versionsByQuiz.set(v.quiz_id, list);
+      }
+      for (const quiz of quizzes) {
+        quiz.versions = versionsByQuiz.get(quiz.id) || [];
+      }
     }
 
     return res.json({ quizzes });
@@ -124,12 +136,23 @@ router.get('/versions/:id', requirePermission('quiz.manage'), async (req: AuthRe
       ORDER BY display_order ASC
     `, [versionId]);
 
-    for (const q of questions) {
-      q.options = await adapter.query<QuizOption>(`
+    if (questions.length > 0) {
+      const qIds = questions.map((q) => q.id);
+      const placeholders = qIds.map(() => '?').join(', ');
+      const allOptions = await adapter.query<QuizOption>(`
         SELECT * FROM options
-        WHERE question_id = ?
+        WHERE question_id IN (${placeholders})
         ORDER BY display_order ASC
-      `, [q.id]);
+      `, qIds);
+      const optionsByQuestion = new Map<string, QuizOption[]>();
+      for (const opt of allOptions) {
+        const list = optionsByQuestion.get(opt.question_id) || [];
+        list.push(opt);
+        optionsByQuestion.set(opt.question_id, list);
+      }
+      for (const q of questions) {
+        q.options = optionsByQuestion.get(q.id) || [];
+      }
     }
 
     version.questions = questions;

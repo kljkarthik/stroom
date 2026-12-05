@@ -38,6 +38,7 @@ export type ActiveTab =
 interface NavbarProps {
   currentTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  onSelectParticipantSubTab?: (subTab: 'overview' | 'passport' | 'studio') => void;
   onTriggerQuiz: () => void;
   onOpenAuth: () => void;
 }
@@ -45,6 +46,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   currentTab,
   onSelectTab,
+  onSelectParticipantSubTab,
   onTriggerQuiz,
   onOpenAuth,
 }) => {
@@ -54,12 +56,13 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 transition-colors bg-stroom-ivory/95 backdrop-blur-xl border-b border-stroom-borderLight text-stroom-black shadow-xs">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2">
         
         {/* Brand Logo & Full Identity */}
-        <div
+        <button
+          type="button"
           onClick={() => onSelectTab('landing')}
-          className="flex items-center gap-3 cursor-pointer group select-none py-1.5"
+          className="flex items-center gap-3 cursor-pointer group select-none py-1.5 text-left"
           title="STROOM — Strangers Today. Stories Tomorrow."
         >
           <StroomLogo
@@ -67,7 +70,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             size="md"
             showSubtitle={true}
           />
-        </div>
+        </button>
 
         {/* Desktop Navigation Links */}
         <nav className="hidden xl:flex items-center gap-1 p-1.5 rounded-2xl border bg-white/90 border-stroom-borderLight shadow-xs">
@@ -75,7 +78,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onSelectTab('landing')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all ${
               currentTab === 'landing'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'text-stroom-charcoal hover:text-stroom-black hover:bg-stroom-cream/60'
             }`}
           >
@@ -87,7 +90,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onSelectTab('discover')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all ${
               currentTab === 'discover' || currentTab === 'event_details'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'text-stroom-charcoal hover:text-stroom-black hover:bg-stroom-cream/60'
             }`}
           >
@@ -99,7 +102,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onSelectTab('communities')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all ${
               currentTab === 'communities' || currentTab === 'community_details'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'text-stroom-charcoal hover:text-stroom-black hover:bg-stroom-cream/60'
             }`}
           >
@@ -111,7 +114,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onSelectTab('about')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all ${
               currentTab === 'about'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'text-stroom-charcoal hover:text-stroom-black hover:bg-stroom-cream/60'
             }`}
           >
@@ -123,7 +126,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onSelectTab('partner_with_us')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all ${
               currentTab === 'partner_with_us' || currentTab === 'partner'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'text-stroom-charcoal hover:text-stroom-black hover:bg-stroom-cream/60'
             }`}
           >
@@ -135,7 +138,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onSelectTab('contact_faq')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black transition-all ${
               currentTab === 'contact_faq'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'text-stroom-charcoal hover:text-stroom-black hover:bg-stroom-cream/60'
             }`}
           >
@@ -145,7 +148,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
 
         {/* Right Section: User & Account Switcher */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {isAuthenticated && (
             <NotificationDropdown dark={false} />
           )}
@@ -191,7 +194,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <p className="text-xs font-black text-stroom-black truncate">{user?.full_name}</p>
                       <p className="text-[10px] text-stroom-charcoal/70 truncate">{user?.email}</p>
                       <span className="inline-block mt-0.5 text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-stroom-cream text-stroom-deep">
-                        {user?.role === 'admin' ? 'Administrator' : 'Participant'}
+                        {user?.role === 'super_admin'
+                          ? 'Super Administrator'
+                          : user?.role === 'admin' || user?.role === 'platform_admin'
+                          ? 'Administrator'
+                          : user?.role === 'venue_partner'
+                          ? 'Venue Partner'
+                          : user?.role?.includes('_')
+                          ? user.role.replace(/_/g, ' ')
+                          : 'Community Member'}
                       </span>
                     </div>
                   </div>
@@ -199,6 +210,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div className="space-y-1">
                     <button
                       onClick={() => {
+                        onSelectParticipantSubTab?.('overview');
                         onSelectTab('participant');
                         setDropdownOpen(false);
                       }}
@@ -210,6 +222,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                     <button
                       onClick={() => {
+                        onSelectParticipantSubTab?.('passport');
                         onSelectTab('participant');
                         setDropdownOpen(false);
                       }}
@@ -221,6 +234,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                     <button
                       onClick={() => {
+                        onSelectParticipantSubTab?.('studio');
                         onSelectTab('participant');
                         setDropdownOpen(false);
                       }}
@@ -283,7 +297,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="flex items-center gap-2">
               <button
                 onClick={onOpenAuth}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-stroom-orange to-stroom-deep text-white font-extrabold text-xs shadow-brand hover:brightness-105 transition-all flex items-center gap-1.5"
+                className="px-2.5 sm:px-4 py-2 rounded-xl bg-gradient-to-r from-stroom-orange to-stroom-deep text-white font-extrabold text-[11px] sm:text-xs shadow-brand hover:brightness-105 transition-all flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
               >
                 <UserIcon className="w-3.5 h-3.5" />
                 <span>Sign In / Join</span>
@@ -293,7 +307,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Mobile Hamburger Toggle */}
           <button
+            type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
             className="xl:hidden p-2 rounded-xl border bg-white border-stroom-borderLight text-stroom-black"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -312,7 +329,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
               currentTab === 'landing'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'hover:bg-stroom-cream/60'
             }`}
           >
@@ -327,7 +344,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
               currentTab === 'discover'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'hover:bg-stroom-cream/60'
             }`}
           >
@@ -342,7 +359,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
               currentTab === 'communities'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'hover:bg-stroom-cream/60'
             }`}
           >
@@ -357,7 +374,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
               currentTab === 'about'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'hover:bg-stroom-cream/60'
             }`}
           >
@@ -372,7 +389,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
               currentTab === 'partner_with_us'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'hover:bg-stroom-cream/60'
             }`}
           >
@@ -387,7 +404,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }}
             className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
               currentTab === 'contact_faq'
-                ? 'bg-stroom-orange text-white shadow-brand'
+                ? 'bg-brand-700 text-white shadow-brand'
                 : 'hover:bg-stroom-cream/60'
             }`}
           >
@@ -398,12 +415,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="pt-2 border-t border-stone-200 dark:border-stone-800 space-y-1.5">
             <button
               onClick={() => {
+                onSelectParticipantSubTab?.('overview');
                 onSelectTab('participant');
                 setMobileMenuOpen(false);
               }}
               className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
                 currentTab === 'participant'
-                  ? 'bg-stroom-orange text-white shadow-brand'
+                  ? 'bg-brand-700 text-white shadow-brand'
                   : 'hover:bg-stroom-cream/60'
               }`}
             >
@@ -418,7 +436,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               }}
               className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
                 currentTab === 'partner'
-                  ? 'bg-stroom-orange text-white shadow-brand'
+                  ? 'bg-brand-700 text-white shadow-brand'
                   : 'hover:bg-stroom-cream/60'
               }`}
             >
@@ -434,7 +452,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 }}
                 className={`w-full text-left p-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition-all ${
                   currentTab === 'admin'
-                    ? 'bg-stroom-orange text-white shadow-brand'
+                    ? 'bg-brand-700 text-white shadow-brand'
                     : 'hover:bg-stroom-cream/60'
                 }`}
               >

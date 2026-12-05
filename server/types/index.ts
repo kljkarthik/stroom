@@ -25,6 +25,7 @@ export interface User {
   phone?: string;
   city?: string;
   bio?: string;
+  token_version?: number;
   onboarding_status: OnboardingStatus;
   created_at: string;
   updated_at: string;

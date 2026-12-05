@@ -21,9 +21,9 @@ export const StroomLogo: React.FC<StroomLogoProps> = ({
   const sizeMap = {
     xs: { h: 'h-6', w: 'w-[88px]', tag: 'text-[9px]' },
     sm: { h: 'h-8 sm:h-9', w: 'w-[124px] sm:w-[136px]', tag: 'text-[10px]' },
-    md: { h: 'h-10 sm:h-12', w: 'w-[155px] sm:w-[185px]', tag: 'text-xs' },
+    md: { h: 'h-9 sm:h-12', w: 'w-[126px] sm:w-[185px]', tag: 'text-xs' },
     lg: { h: 'h-14 sm:h-16', w: 'w-[215px] sm:w-[245px]', tag: 'text-sm' },
-    xl: { h: 'h-20 sm:h-24', w: 'w-[308px] sm:w-[370px]', tag: 'text-base' },
+    xl: { h: 'h-16 sm:h-24', w: 'w-[250px] sm:w-[370px]', tag: 'text-base' },
     projector: { h: 'h-28 sm:h-36', w: 'w-[430px] sm:w-[550px]', tag: 'text-lg sm:text-xl' },
   };
 

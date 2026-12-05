@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { StroomLogo } from '../common/StroomLogo';
 import { EmptyState } from '../common/EmptyState';
+import { generateQrDataUrl, downloadPassportCardPng } from '../../utils/qrPassUtils';
 import {
   Shield,
   Award,
@@ -52,10 +53,22 @@ export const StroomPassportView: React.FC<StroomPassportViewProps> = ({
   const [shareShowStamps, setShareShowStamps] = useState<boolean>(true);
   const [shareShowBadges, setShareShowBadges] = useState<boolean>(true);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [passportQrUrl, setPassportQrUrl] = useState<string>('');
+  const [downloadFeedback, setDownloadFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     loadPassport();
   }, []);
+
+  useEffect(() => {
+    const memberId = passportData?.card?.memberId;
+    if (memberId) {
+      const verifyUrl = `${window.location.origin}/#member=${encodeURIComponent(memberId)}`;
+      generateQrDataUrl(verifyUrl, 120)
+        .then(setPassportQrUrl)
+        .catch(() => setPassportQrUrl(''));
+    }
+  }, [passportData]);
 
   const loadPassport = async () => {
     setLoading(true);
@@ -71,9 +84,19 @@ export const StroomPassportView: React.FC<StroomPassportViewProps> = ({
     }
   };
 
+  const getShareUrl = () => {
+    if (!passportData?.card?.memberId) return '';
+    const privacyParams = new URLSearchParams({
+      city: shareShowCity ? '1' : '0',
+      stamps: shareShowStamps ? '1' : '0',
+      badges: shareShowBadges ? '1' : '0',
+    });
+    return `${window.location.origin}/#member=${encodeURIComponent(passportData.card.memberId)}&${privacyParams.toString()}`;
+  };
+
   const handleCopyShareLink = () => {
-    if (!passportData?.card?.memberId) return;
-    const url = `${window.location.origin}/#member=${passportData.card.memberId}`;
+    const url = getShareUrl();
+    if (!url) return;
     navigator.clipboard?.writeText(url);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2500);
@@ -172,8 +195,16 @@ export const StroomPassportView: React.FC<StroomPassportViewProps> = ({
 
               {/* Secure Verification QR Code */}
               <div className="text-center shrink-0">
-                <div className={`p-2 rounded-2xl border ${isDarkTheme ? 'bg-white text-black border-stroom-gold/50' : 'bg-stroom-charcoal text-white border-stroom-gold/50'} shadow-sm`}>
-                  <QrCode className="w-12 h-12 sm:w-14 sm:h-14" />
+                <div className={`p-1.5 rounded-2xl border ${isDarkTheme ? 'bg-white text-black border-stroom-gold/50' : 'bg-white text-black border-stroom-gold/50'} shadow-sm`}>
+                  {passportQrUrl ? (
+                    <img
+                      src={passportQrUrl}
+                      alt={`Verify Passport ${card.memberId || ''}`}
+                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-lg object-contain"
+                    />
+                  ) : (
+                    <QrCode className="w-12 h-12 sm:w-14 sm:h-14" />
+                  )}
                 </div>
                 <span className="text-[8px] font-mono tracking-widest block mt-1 font-bold opacity-75">
                   SCAN VERIFY
@@ -498,10 +529,11 @@ export const StroomPassportView: React.FC<StroomPassportViewProps> = ({
                 <input
                   type="text"
                   readOnly
-                  value={`${window.location.origin}/#member=${card.memberId}`}
+                  value={getShareUrl()}
                   className="flex-1 px-3.5 py-2.5 rounded-xl bg-stroom-ivory border border-stroom-borderLight text-xs font-mono font-bold text-stroom-black"
                 />
                 <button
+                  type="button"
                   onClick={handleCopyShareLink}
                   className="px-4 py-2.5 rounded-xl bg-stroom-black text-white text-xs font-extrabold hover:bg-stone-800 transition-colors"
                 >
@@ -510,12 +542,28 @@ export const StroomPassportView: React.FC<StroomPassportViewProps> = ({
               </div>
             </div>
 
+            {downloadFeedback && (
+              <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                {downloadFeedback}
+              </p>
+            )}
+
             {/* Download and Done */}
             <div className="flex items-center gap-3 pt-2">
               <button
-                onClick={() => {
-                  alert(`Digital Passport for ${card.displayName} (${card.memberId}) generated as High-Res Card!`);
-                  setIsShareModalOpen(false);
+                type="button"
+                onClick={async () => {
+                  const ok = await downloadPassportCardPng({
+                    displayName: card.displayName || 'STROOM Member',
+                    memberId: card.memberId,
+                    homeCity: shareShowCity ? card.homeCity : undefined,
+                    stampsCount: shareShowStamps ? stamps.length : 0,
+                    badgesCount: shareShowBadges ? achievements.filter((a) => a.is_unlocked).length : 0,
+                    qrValue: getShareUrl(),
+                  });
+                  if (ok) {
+                    setDownloadFeedback(`High-res STROOM Passport (${card.memberId}) PNG downloaded cleanly.`);
+                  }
                 }}
                 className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-stroom-orange to-stroom-deep text-white text-xs font-black uppercase tracking-wider shadow-brand hover:brightness-105"
               >

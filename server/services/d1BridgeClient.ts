@@ -190,6 +190,15 @@ export class D1BridgeClient {
       role: res.data?.role,
     };
   }
+
+  // --- 7. revokeUserTokens ---
+  async revokeUserTokens(id: string): Promise<{ success: boolean; rowsUpdated?: number; error?: string }> {
+    const res = await this.execute('revokeUserTokens', { id });
+    if (!res.success) {
+      return { success: false, error: res.error };
+    }
+    return { success: true, rowsUpdated: res.data?.rowsUpdated };
+  }
 }
 
 export const d1BridgeClient = new D1BridgeClient();

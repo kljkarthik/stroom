@@ -168,19 +168,23 @@ export function convertDialectFunctions(sql: string): string {
   );
 
   // 3. Convert datetime('now') -> CURRENT_TIMESTAMP
-  converted = converted.replace(/datetime\s*\(\s*'now'\s*\)/gi, 'CURRENT_TIMESTAMP');
+  converted = converted.replace(/\bdatetime\s*\(\s*'now'\s*\)/gi, 'CURRENT_TIMESTAMP');
 
-  // 4. Convert datetime(col) -> CAST(col AS TIMESTAMP)
-  converted = converted.replace(/datetime\s*\(\s*([a-zA-Z0-9_.]+)\s*\)/gi, 'CAST($1 AS TIMESTAMP)');
+  // 4. Convert datetime(...) -> CAST(... AS TIMESTAMP)
+  converted = converted.replace(/\bdatetime\s*\(\s*(\?)\s*\)/gi, 'CAST($1 AS TIMESTAMP)');
+  converted = converted.replace(/\bdatetime\s*\(\s*('[^']+')\s*\)/gi, 'CAST($1 AS TIMESTAMP)');
+  converted = converted.replace(/\bdatetime\s*\(\s*([a-zA-Z0-9_.]+)\s*\)/gi, 'CAST($1 AS TIMESTAMP)');
 
   // 5. Convert strftime('%Y-%m', col) -> TO_CHAR(CAST(col AS TIMESTAMP), 'YYYY-MM')
   converted = converted.replace(
-    /strftime\s*\(\s*'%Y-%m'\s*,\s*([a-zA-Z0-9_.]+)\s*\)/gi,
+    /\bstrftime\s*\(\s*'%Y-%m'\s*,\s*([a-zA-Z0-9_.]+)\s*\)/gi,
     "TO_CHAR(CAST($1 AS TIMESTAMP), 'YYYY-MM')"
   );
 
-  // 6. Convert date(col) -> CAST(col AS DATE)
-  converted = converted.replace(/date\s*\(\s*([a-zA-Z0-9_.]+)\s*\)/gi, 'CAST($1 AS DATE)');
+  // 6. Convert date(...) -> CAST(... AS DATE) for placeholders, quoted literals, and column names
+  converted = converted.replace(/\bdate\s*\(\s*(\?)\s*\)/gi, 'CAST($1 AS DATE)');
+  converted = converted.replace(/\bdate\s*\(\s*('[^']+')\s*\)/gi, 'CAST($1 AS DATE)');
+  converted = converted.replace(/\bdate\s*\(\s*([a-zA-Z0-9_.]+)\s*\)/gi, 'CAST($1 AS DATE)');
 
   // 7. Convert INSERT OR IGNORE INTO table (...) VALUES (...)
   // PostgreSQL equivalent: INSERT INTO table (...) VALUES (...) ON CONFLICT DO NOTHING

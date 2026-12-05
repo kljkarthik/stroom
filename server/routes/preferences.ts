@@ -15,6 +15,7 @@ import { validateSafeMediaUrl, sendSafeServerError } from '../services/securityS
 import { createRateLimiter } from '../middleware/rateLimit';
 import { config } from '../config/env';
 import { d1BridgeClient } from '../services/d1BridgeClient';
+import { getUsersExclusionSql, isTestUser } from '../services/productionSafetyFilter';
 
 const router = Router();
 const passwordRateLimiter = createRateLimiter({
@@ -439,12 +440,15 @@ router.post('/me/change-password', requireAuth, passwordRateLimiter, async (req:
         return sendSafeServerError(res, new Error(updateRes.error), 'Failed to change password');
       }
     } else {
-      await adapter.execute('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newHash, userId]);
+      await adapter.execute(
+        'UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [newHash, userId]
+      );
     }
 
     await logActivity(userId, 'password_changed', 'Security Update', 'Account password was changed successfully.');
 
-    return res.json({ success: true, message: 'Password updated successfully' });
+    return res.json({ success: true, message: 'Password updated successfully. Please sign in again with your new password.', sessionRevoked: true });
   } catch (err: any) {
     return sendSafeServerError(res, err, 'Failed to change password');
   }
@@ -552,7 +556,7 @@ router.patch('/me/notifications/:id/read', requireAuth, async (req: AuthRequest,
     await adapter.execute('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?', [id, userId]);
     return res.json({ success: true, message: 'Notification marked as read' });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to mark notification as read');
   }
 });
 
@@ -564,7 +568,7 @@ router.post('/me/notifications/mark-all-read', requireAuth, async (req: AuthRequ
     await adapter.execute('UPDATE notifications SET is_read = 1 WHERE user_id = ?', [userId]);
     return res.json({ success: true, message: 'All notifications marked as read' });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to mark notifications as read');
   }
 });
 
@@ -582,7 +586,7 @@ router.get('/public/:memberIdOrId', async (req, res) => {
       WHERE member_id = ? OR id = ?
     `, [memberIdOrId, memberIdOrId]);
 
-    if (!user) {
+    if (!user || isTestUser(user)) {
       return res.status(404).json({ error: 'Member not found' });
     }
 
@@ -645,12 +649,9 @@ router.get('/public/:memberIdOrId', async (req, res) => {
 });
 
 // GET /api/users/admin/members (Admin Member Directory)
-router.get('/admin/members', requireAuth, async (req: AuthRequest, res: Response) => {
+router.get('/admin/members', requireAuth, requirePermission('members.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    if (!['admin', 'super_admin', 'event_manager'].includes(req.user!.role)) {
-      return res.status(403).json({ error: 'Access denied: Administrator privileges required.' });
-    }
 
     const { search, city, role } = req.query;
     let query = `
@@ -661,6 +662,7 @@ router.get('/admin/members', requireAuth, async (req: AuthRequest, res: Response
         (SELECT COUNT(*) FROM user_achievements WHERE user_id = u.id) as achievements_count
       FROM users u
       WHERE 1=1
+        AND ${getUsersExclusionSql('u')}
     `;
     const params: any[] = [];
 
@@ -684,17 +686,14 @@ router.get('/admin/members', requireAuth, async (req: AuthRequest, res: Response
     const members = await adapter.query<any>(query, params);
     return res.json({ members });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to load members');
   }
 });
 
 // GET /api/users/admin/members/:id/details (Admin single member inspection)
-router.get('/admin/members/:id/details', requireAuth, async (req: AuthRequest, res: Response) => {
+router.get('/admin/members/:id/details', requireAuth, requirePermission('members.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    if (!['admin', 'super_admin', 'event_manager'].includes(req.user!.role)) {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
 
     const { id } = req.params;
     const member = await adapter.queryOne<any>(`
@@ -702,7 +701,7 @@ router.get('/admin/members/:id/details', requireAuth, async (req: AuthRequest, r
       FROM users WHERE id = ?
     `, [id]);
 
-    if (!member) {
+    if (!member || isTestUser(member)) {
       return res.status(404).json({ error: 'Member not found' });
     }
 
@@ -729,17 +728,14 @@ router.get('/admin/members/:id/details', requireAuth, async (req: AuthRequest, r
       activity,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to fetch member details');
   }
 });
 
 // POST /api/users/admin/members/:id/award-achievement (Admin manually award badge)
-router.post('/admin/members/:id/award-achievement', requireAuth, async (req: AuthRequest, res: Response) => {
+router.post('/admin/members/:id/award-achievement', requireAuth, requirePermission('members.manage'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    if (!['admin', 'super_admin'].includes(req.user!.role)) {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
 
     const { id } = req.params;
     const { badge_key } = req.body;
@@ -773,7 +769,7 @@ router.post('/admin/members/:id/award-achievement', requireAuth, async (req: Aut
 
     return res.json({ success: true, message: `Awarded ${master.title} to member.` });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to award achievement');
   }
 });
 

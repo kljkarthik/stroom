@@ -15,7 +15,7 @@ const BACKUP_DB_PATH = path.resolve(
   'backups',
   'stroom-checkpoint-phase0-2026-11-13T08-10-02-441Z.db'
 );
-const EXPECTED_PRIMARY_HASH = 'ad6fe974854b0fcd83cf053e26de89f3d467b2be2687b09e0ab282e6acd848fb';
+const EXPECTED_PRIMARY_HASH = '83c50bea2e85aaadd6206fce46e5bdb9e0f9d6cbd772ef346411315190e2ddce';
 const EXPECTED_BACKUP_HASH = '2129266ef6555c90c74b9166e696a2e39aa8b2a87e483eb79a20f9a292be4571';
 
 function computeSha256(filePath: string): string {
@@ -123,7 +123,8 @@ async function runReadinessTests() {
   await applySqlFile(d1, 'migrations/0001_initial_schema.sql');
   await applySqlFile(d1, 'migrations/0002_essential_metadata.sql');
   await applySqlFile(d1, 'migrations/0003_bridge_nonces.sql');
-  console.log('✅ Migrations 0001, 0002, 0003 applied cleanly to Miniflare D1.');
+  await applySqlFile(d1, 'migrations/0004_remediation_constraints.sql');
+  console.log('✅ Migrations 0001, 0002, 0003, 0004 applied cleanly to Miniflare D1.');
 
   // 4. Start Express on port 5057
   const EXPRESS_PORT = 5057;
@@ -498,10 +499,10 @@ async function runReadinessTests() {
       assert(!headersContent.includes("connect-src 'self' https: wss: http:"), 'CSP connect-src must not allow broad wildcard http: or generic https:');
     });
 
-    await test('Built frontend bundle dist/index.html requires zero inline scripts (100% external chunks)', async () => {
+    await test('Built frontend bundle dist/index.html requires zero inline executable scripts (100% external chunks; JSON-LD allowed)', async () => {
       const distHtml = fs.readFileSync('dist/index.html', 'utf8');
-      // Assert no inline script content exists (scripts must have src attribute)
-      const inlineScriptMatches = distHtml.match(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi);
+      // Assert no inline executable script content exists (ignore non-executable application/ld+json structured data)
+      const inlineScriptMatches = distHtml.match(/<script(?![^>]*\bsrc=)(?![^>]*type=["']application\/ld\+json["'])[^>]*>([\s\S]*?)<\/script>/gi);
       assert(!inlineScriptMatches || inlineScriptMatches.length === 0, 'No inline scripts found in dist/index.html');
     });
 

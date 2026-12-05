@@ -238,7 +238,7 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-stroom-cream text-stroom-orange flex items-center justify-center mb-4">
               <Users className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black text-stroom-black uppercase">Built-in Audience</h3>
+            <h2 className="text-base font-black text-stroom-black uppercase">Built-in Audience</h2>
             <p className="mt-2 text-xs text-stroom-charcoal/80 font-medium leading-relaxed">
               Tap into a growing community of young professionals and curious locals eager to try new experiences beyond digital screens.
             </p>
@@ -248,7 +248,7 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-stroom-cream text-stroom-orange flex items-center justify-center mb-4">
               <Ticket className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black text-stroom-black uppercase">Seamless Operations</h3>
+            <h2 className="text-base font-black text-stroom-black uppercase">Seamless Operations</h2>
             <p className="mt-2 text-xs text-stroom-charcoal/80 font-medium leading-relaxed">
               We handle event listings, digital QR ticketing, automated reminders, and instant on-ground check-ins with zero technical friction.
             </p>
@@ -258,7 +258,7 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
             <div className="w-12 h-12 rounded-2xl bg-stroom-cream text-stroom-orange flex items-center justify-center mb-4">
               <Shield className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-black text-stroom-black uppercase">Curation & Production</h3>
+            <h2 className="text-base font-black text-stroom-black uppercase">Curation & Production</h2>
             <p className="mt-2 text-xs text-stroom-charcoal/80 font-medium leading-relaxed">
               Get dedicated guidance from the STROOM team on venues, agenda timing, member safety, and experiential storytelling.
             </p>
@@ -350,10 +350,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2">
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-org-name" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Full Name <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="partner-org-name"
                         type="text"
                         required
                         placeholder="e.g. Vikram Reddy"
@@ -364,10 +365,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-org-email" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Email Address <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="partner-org-email"
                         type="email"
                         required
                         placeholder="e.g. vikram@community.in"
@@ -380,10 +382,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-org-phone" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Phone / WhatsApp Number <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="partner-org-phone"
                         type="tel"
                         required
                         placeholder="e.g. +91 98765 43210"
@@ -394,10 +397,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-org-collective" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Organization / Collective Name <span className="text-stone-400 font-normal">(Optional)</span>
                       </label>
                       <input
+                        id="partner-org-collective"
                         type="text"
                         placeholder="e.g. Hyderabad Book Club / Freelancer Collective"
                         value={formData.organization_name}
@@ -424,10 +428,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-2">
                     <div className="sm:col-span-2">
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-title" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Event Title <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="partner-event-title"
                         type="text"
                         required
                         placeholder="e.g. Sunset Acoustic Mixer & Coffee Tasting"
@@ -438,10 +443,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-category" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Category <span className="text-red-500">*</span>
                       </label>
                       <select
+                        id="partner-event-category"
                         value={formData.category}
                         onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                         className="w-full px-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight text-xs sm:text-sm font-semibold text-stroom-black focus:outline-none focus:ring-2 focus:ring-stroom-orange"
@@ -456,10 +462,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                    <label htmlFor="partner-event-summary" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                       Short Tagline / Summary <span className="text-red-500">*</span>
                     </label>
                     <input
+                      id="partner-event-summary"
                       type="text"
                       required
                       maxLength={140}
@@ -472,10 +479,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                    <label htmlFor="partner-event-details" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                       Detailed Description & Agenda <span className="text-red-500">*</span>
                     </label>
                     <textarea
+                      id="partner-event-details"
                       required
                       rows={4}
                       placeholder="Describe what guests can expect: flow of the event, itinerary, takeaways, equipment needed, and special elements..."
@@ -487,10 +495,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-format" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Event Format <span className="text-red-500">*</span>
                       </label>
                       <select
+                        id="partner-event-format"
                         value={formData.format}
                         onChange={(e) => setFormData({ ...formData, format: e.target.value })}
                         className="w-full px-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight text-xs sm:text-sm font-semibold text-stroom-black focus:outline-none focus:ring-2 focus:ring-stroom-orange"
@@ -502,10 +511,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-city" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         City <span className="text-red-500">*</span>
                       </label>
                       <select
+                        id="partner-event-city"
                         value={formData.city}
                         onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                         className="w-full px-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight text-xs sm:text-sm font-semibold text-stroom-black focus:outline-none focus:ring-2 focus:ring-stroom-orange"
@@ -519,10 +529,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-venue" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Proposed Venue / Location
                       </label>
                       <input
+                        id="partner-event-venue"
                         type="text"
                         placeholder="e.g. Roastery Coffee House or TBD"
                         value={formData.venue}
@@ -534,10 +545,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-date" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Proposed Date <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="partner-event-date"
                         type="date"
                         required
                         value={formData.proposed_date}
@@ -547,10 +559,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-start" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Start Time <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="partner-event-start"
                         type="time"
                         required
                         value={formData.start_time}
@@ -560,10 +573,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-end" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         End Time <span className="text-stone-400 font-normal">(Optional)</span>
                       </label>
                       <input
+                        id="partner-event-end"
                         type="time"
                         value={formData.end_time}
                         onChange={(e) => setFormData({ ...formData, end_time: e.target.value })}
@@ -574,10 +588,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-capacity" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Expected Capacity <span className="text-red-500">*</span>
                       </label>
                       <input
+                        id="partner-event-capacity"
                         type="number"
                         min="5"
                         max="2000"
@@ -590,10 +605,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-age" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Target Audience / Age Group
                       </label>
                       <input
+                        id="partner-event-age"
                         type="text"
                         placeholder="e.g. Open to all (18+) / Young Professionals"
                         value={formData.age_group}
@@ -633,10 +649,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-ticketing" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Ticketing Details
                       </label>
                       <select
+                        id="partner-event-ticketing"
                         value={formData.ticketing_details}
                         onChange={(e) => setFormData({ ...formData, ticketing_details: e.target.value })}
                         className="w-full px-4 py-2.5 rounded-xl bg-white border border-stroom-borderLight text-xs sm:text-sm font-semibold text-stroom-black focus:outline-none focus:ring-2 focus:ring-stroom-orange"
@@ -650,10 +667,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                      <label htmlFor="partner-event-budget" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                         Estimated Budget / Commercials <span className="text-stone-400 font-normal">(Optional)</span>
                       </label>
                       <input
+                        id="partner-event-budget"
                         type="text"
                         placeholder="e.g. ₹299 per pass / ₹15,000 production budget"
                         value={formData.estimated_budget}
@@ -664,10 +682,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                    <label htmlFor="partner-event-sponsorship" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                       Sponsorship / Equipment Needs <span className="text-stone-400 font-normal">(Optional)</span>
                     </label>
                     <input
+                      id="partner-event-sponsorship"
                       type="text"
                       placeholder="e.g. Need venue partner in Jubilee Hills, projector + sound setup, coffee sponsor"
                       value={formData.sponsorship_requirements}
@@ -677,10 +696,11 @@ export const PartnerWithUsPage: React.FC<PartnerWithUsPageProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
+                    <label htmlFor="partner-event-notes" className="block text-xs font-black uppercase text-stroom-charcoal mb-1.5">
                       Additional Notes / Special Requests <span className="text-stone-400 font-normal">(Optional)</span>
                     </label>
                     <textarea
+                      id="partner-event-notes"
                       rows={2}
                       placeholder="Any co-hosts, special safety protocols, or details you'd like our curation team to know..."
                       value={formData.additional_notes}

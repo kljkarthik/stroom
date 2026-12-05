@@ -3,6 +3,7 @@
  * Stage 3.2: Production-grade asynchronous PostgreSQL client wrapper
  */
 
+import net from 'node:net';
 import { Pool, PoolClient, PoolConfig } from 'pg';
 import { IDatabaseAdapter, IPreparedStatement, RunResult } from './types';
 import { convertSqlForPostgres } from './sqlConverter';
@@ -29,6 +30,9 @@ export function sanitizeDatabaseError(error: any): Error {
   }
   const sanitizedMessage = error.message.replace(CONNECTION_MASK_REGEX, '$1***$3');
   const sanitized = new Error(sanitizedMessage);
+  if (error.statusCode !== undefined) {
+    (sanitized as any).statusCode = error.statusCode;
+  }
   if (error.code) {
     (sanitized as any).code = error.code;
   }
@@ -158,33 +162,36 @@ export function parseDatabaseConfig(configOrUrl: string | PoolConfig, max: numbe
   try {
     const url = new URL(configOrUrl);
     const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-    let host = url.hostname;
-    // Fallback IP resolution for newer AWS Neon clusters where OS local DNS cache may lag
-    if (url.hostname.includes('c-8.us-east-2.aws.neon.tech')) {
-      host = '3.142.41.151';
-    }
+    const sslMode = (url.searchParams.get('sslmode') || '').toLowerCase();
+    const explicitSslRequire = sslMode === 'require' || sslMode === 'verify-ca' || sslMode === 'verify-full';
+    const disableSsl = sslMode === 'disable' || (isLocal && !explicitSslRequire);
 
     return {
-      host,
+      host: url.hostname,
       port: Number(url.port) || 5432,
       user: decodeURIComponent(url.username),
       password: decodeURIComponent(url.password),
       database: url.pathname.replace(/^\//, ''),
-      ssl: isLocal
+      ssl: disableSsl
         ? false
         : {
-            servername: url.hostname,
-            rejectUnauthorized: false,
+            ...(net.isIP(url.hostname) ? {} : { servername: url.hostname }),
+            rejectUnauthorized: process.env.PGSSL_REJECT_UNAUTHORIZED === 'false' ? false : true,
           },
       max,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
     };
   } catch {
-    const isSslRequired = !configOrUrl.includes('localhost') && !configOrUrl.includes('127.0.0.1');
+    const isSslRequired =
+      !configOrUrl.includes('localhost') &&
+      !configOrUrl.includes('127.0.0.1') &&
+      !configOrUrl.includes('sslmode=disable');
     return {
       connectionString: configOrUrl,
-      ssl: isSslRequired ? { rejectUnauthorized: false } : false,
+      ssl: isSslRequired
+        ? { rejectUnauthorized: process.env.PGSSL_REJECT_UNAUTHORIZED === 'false' ? false : true }
+        : false,
       max,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,

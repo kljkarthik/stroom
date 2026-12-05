@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { StroomLogo } from '../common/StroomLogo';
 import { api } from '../../services/api';
+import { useDialogA11y } from '../../hooks/useDialogA11y';
 import {
   X,
   Calendar,
@@ -25,12 +26,14 @@ interface HostEventModalProps {
 }
 
 export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose }) => {
+  const defaultDate = new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
   const [formData, setFormData] = useState({
     title: '',
     category: 'Sports & Turf League',
     city: 'Hyderabad',
     expectedAttendees: 30,
-    preferredDate: '',
+    preferredDate: defaultDate,
+    startTime: '18:00',
     organizerName: '',
     email: '',
     phone: '',
@@ -40,6 +43,13 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogA11y(isOpen, dialogRef, () => {
+    setIsSuccess(false);
+    setErrorMessage(null);
+    onClose();
+  });
 
   if (!isOpen) return null;
 
@@ -49,20 +59,32 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
     setErrorMessage(null);
 
     try {
-      const cityId = formData.city === 'Hyderabad' ? 'city-hyd' : formData.city === 'Pune' ? 'city-pune' : 'city-blr';
-      const res = await api.submitProposal({
-        business_name: `Community Host: ${formData.title}`,
-        venue_type: `Community Event - ${formData.category}`,
-        city_id: cityId,
-        address: `${formData.city} Area`,
-        capacity: Number(formData.expectedAttendees),
-        contact_person: formData.organizerName,
-        email: formData.email,
-        phone: formData.phone,
-        proposal_notes: `Target Date: ${formData.preferredDate}. Category: ${formData.category}. Details: ${formData.description}`,
+      const desc = formData.description.trim();
+      const shortSummary =
+        desc.length >= 12
+          ? desc.slice(0, 180)
+          : `${formData.category} community session in ${formData.city} hosted by ${formData.organizerName.trim()}`;
+      const detailedSummary =
+        desc.length >= 20
+          ? desc
+          : `${formData.title.trim()} (${formData.category}) proposed in ${formData.city} for ~${Number(formData.expectedAttendees) || 30} attendees.`;
+
+      const res = await api.submitEventProposal({
+        organizer_name: formData.organizerName.trim(),
+        organizer_email: formData.email.trim(),
+        organizer_phone: formData.phone.trim(),
+        title: formData.title.trim(),
+        category: formData.category,
+        short_description: shortSummary,
+        detailed_description: detailedSummary,
+        format: 'In-Person Meetup',
+        city: formData.city,
+        proposed_date: formData.preferredDate || defaultDate,
+        start_time: formData.startTime || '18:00',
+        expected_capacity: Number(formData.expectedAttendees) || 30,
       });
 
-      if (res && (res.proposalId || (res as any).success)) {
+      if (res && (res.submissionId || res.success)) {
         setIsSuccess(true);
       } else {
         setErrorMessage((res as any)?.error || 'Failed to submit event proposal.');
@@ -81,26 +103,37 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-2xl bg-stroom-ivory rounded-3xl border border-stroom-orange/20 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="host-event-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm animate-fade-in"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="relative w-full max-w-2xl bg-stroom-ivory rounded-3xl border border-stroom-orange/20 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+      >
         {/* Header Ribbon */}
         <div className="bg-gradient-to-r from-stroom-black via-stroom-charcoal to-stroom-black p-6 text-white relative shrink-0">
           <button
+            type="button"
+            aria-label="Close Host Event modal"
             onClick={handleReset}
             className="absolute top-5 right-5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 pr-10">
             <StroomLogo variant="light" size="sm" showSubtitle={false} />
             <div className="h-5 w-px bg-white/20" />
-            <span className="text-xs font-bold uppercase tracking-wider text-stroom-orange">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-stroom-orange">
               Community Host Incubator
             </span>
           </div>
-          <h3 className="text-xl font-extrabold mt-3 text-white">
+          <h2 id="host-event-modal-title" className="text-xl font-extrabold mt-3 text-white pr-8">
             Host an Event with STROOM
-          </h3>
+          </h2>
           <p className="text-xs text-stroom-cream/80 mt-1">
             Have a brilliant idea for a cricket draft, gaming night, or rooftop social? STROOM provides the verified community, ticketing passes, and venue support.
           </p>
@@ -118,10 +151,11 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
           {!isSuccess ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                <label htmlFor="host-modal-title" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                   Event Title / Concept
                 </label>
                 <input
+                  id="host-modal-title"
                   type="text"
                   required
                   placeholder="e.g. Hyderabad Gachibowli Box Cricket & Biryani Mixer"
@@ -133,10 +167,11 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="host-modal-category" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Category
                   </label>
                   <select
+                    id="host-modal-category"
                     value={formData.category}
                     onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                     className="w-full px-3 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
@@ -150,10 +185,11 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="host-modal-city" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     City Hub
                   </label>
                   <select
+                    id="host-modal-city"
                     value={formData.city}
                     onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                     className="w-full px-3 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
@@ -166,10 +202,11 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="host-modal-attendees" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Expected Attendees
                   </label>
                   <input
+                    id="host-modal-attendees"
                     type="number"
                     min={10}
                     max={500}
@@ -180,14 +217,44 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="host-modal-date" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                    Preferred Date
+                  </label>
+                  <input
+                    id="host-modal-date"
+                    type="date"
+                    required
+                    value={formData.preferredDate}
+                    onChange={(e) => setFormData({ ...formData, preferredDate: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="host-modal-time" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                    Preferred Start Time
+                  </label>
+                  <input
+                    id="host-modal-time"
+                    type="time"
+                    required
+                    value={formData.startTime}
+                    onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl bg-white border border-stroom-borderLight focus:border-stroom-orange text-sm font-semibold outline-none"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="host-modal-organizer" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Your Name
                   </label>
                   <div className="relative">
                     <User className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="host-modal-organizer"
                       type="text"
                       required
                       placeholder="Organizer Name"
@@ -199,12 +266,13 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="host-modal-email" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Email Address
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="host-modal-email"
                       type="email"
                       required
                       placeholder="you@email.com"
@@ -216,12 +284,13 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="host-modal-phone" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     WhatsApp Phone
                   </label>
                   <div className="relative">
                     <Phone className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="host-modal-phone"
                       type="tel"
                       required
                       placeholder="+91 98765 00000"
@@ -234,10 +303,11 @@ export const HostEventModal: React.FC<HostEventModalProps> = ({ isOpen, onClose 
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                <label htmlFor="host-modal-desc" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                   Event Format, Rules & Icebreaker Ideas
                 </label>
                 <textarea
+                  id="host-modal-desc"
                   rows={3}
                   placeholder="Describe your meetup idea, how you plan to engage strangers, and any special equipment or venue needs..."
                   value={formData.description}

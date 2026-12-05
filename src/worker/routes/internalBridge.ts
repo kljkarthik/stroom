@@ -25,7 +25,20 @@ export const ALLOWED_ACTIONS = [
   'changePassword',
   'changeAccountStatus',
   'updateUserRole',
+  'revokeUserTokens',
 ] as const;
+
+async function ensureD1TokenVersionColumn(db: NonNullable<Env['DB']>): Promise<void> {
+  try {
+    const info = await db.prepare('PRAGMA table_info(users)').all();
+    const hasCol = ((info.results || []) as Array<{ name: string }>).some((c) => c.name === 'token_version');
+    if (!hasCol) {
+      await db.prepare('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0').run();
+    }
+  } catch {
+    // Ignore if already added concurrently
+  }
+}
 
 export const internalBridgeRouter = new Hono<{
   Bindings: Env;
@@ -100,8 +113,9 @@ internalBridgeRouter.post('/internal/d1/execute', async (c) => {
         }
 
         const normalizedEmail = email.trim().toLowerCase();
+        await ensureD1TokenVersionColumn(c.env.DB);
         const selectStmt = c.env.DB.prepare(
-          `SELECT id, email, password_hash, full_name, avatar_url, role, account_status, onboarding_status, created_at, updated_at
+          `SELECT id, email, password_hash, full_name, avatar_url, role, account_status, onboarding_status, COALESCE(token_version, 0) as token_version, created_at, updated_at
            FROM users
            WHERE lower(email) = lower(?)`
         ).bind(normalizedEmail);
@@ -232,9 +246,31 @@ internalBridgeRouter.post('/internal/d1/execute', async (c) => {
           );
         }
 
+        await ensureD1TokenVersionColumn(c.env.DB);
         const updateStmt = c.env.DB.prepare(
-          "UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?"
+          "UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1, updated_at = datetime('now') WHERE id = ?"
         ).bind(password_hash, id);
+
+        const batchResults = await c.env.DB.batch([nonceStmt, updateStmt]);
+        const updateResult = batchResults[1];
+
+        return c.json({
+          success: true,
+          action,
+          rowsUpdated: updateResult.meta?.changes ?? 1,
+        });
+      }
+
+      case 'revokeUserTokens': {
+        const { id } = params;
+        if (!id) {
+          return c.json({ error: 'Bad Request', message: 'Missing parameter (id).' }, 400);
+        }
+
+        await ensureD1TokenVersionColumn(c.env.DB);
+        const updateStmt = c.env.DB.prepare(
+          "UPDATE users SET token_version = COALESCE(token_version, 0) + 1, updated_at = datetime('now') WHERE id = ?"
+        ).bind(id);
 
         const batchResults = await c.env.DB.batch([nonceStmt, updateStmt]);
         const updateResult = batchResults[1];
@@ -300,8 +336,11 @@ internalBridgeRouter.post('/internal/d1/execute', async (c) => {
           );
         }
 
+        await ensureD1TokenVersionColumn(c.env.DB);
         const updateStmt = c.env.DB.prepare(
-          "UPDATE users SET account_status = ?, updated_at = datetime('now') WHERE id = ?"
+          account_status === 'suspended'
+            ? "UPDATE users SET account_status = ?, token_version = COALESCE(token_version, 0) + 1, updated_at = datetime('now') WHERE id = ?"
+            : "UPDATE users SET account_status = ?, updated_at = datetime('now') WHERE id = ?"
         ).bind(account_status, id);
 
         const batchResults = await c.env.DB.batch([nonceStmt, updateStmt]);

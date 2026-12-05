@@ -306,7 +306,12 @@ export async function deleteUploadedImage(
     [publicId]
   );
 
-  if (record && !isAdmin && record.user_id !== requesterUserId) {
+  // Fail-closed ownership verification: unindexed publicIds or non-owned assets require admin privileges
+  if (!record) {
+    if (!isAdmin) {
+      throw new Error('Forbidden: Media asset not found or you do not have permission to delete it.');
+    }
+  } else if (!isAdmin && record.user_id !== requesterUserId) {
     throw new Error('Forbidden: You can only delete media you uploaded.');
   }
 

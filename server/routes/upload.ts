@@ -7,7 +7,7 @@ import {
   deleteUploadedImage,
   ensureMediaUploadsTable,
 } from '../services/cloudinaryService';
-import { hasAnyAdminAccess } from '../services/rbacService';
+import { PRIVILEGED_ROLES } from '../services/rbacService';
 import { getDatabaseAdapter } from '../db/adapter';
 import { sendSafeServerError } from '../services/securityService';
 
@@ -127,7 +127,7 @@ router.delete('/', requireAuth, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'public_id is required to delete an image.' });
     }
 
-    const isAdmin = hasAnyAdminAccess(req.user?.role || '');
+    const isAdmin = PRIVILEGED_ROLES.includes(req.user?.role || '');
     const result = await deleteUploadedImage(publicId, req.user!.id, isAdmin);
 
     return res.json(result);
@@ -146,14 +146,18 @@ router.delete('/', requireAuth, async (req: AuthRequest, res: Response) => {
  */
 router.get('/file/:filename', async (req: any, res: Response) => {
   try {
-    const rawFilename = req.params.filename || '';
+    const rawFilename = (req.params.filename || '').toString().trim();
     const uploadId = rawFilename.split('.')[0];
+    if (!/^upl_[a-f0-9-]+$/i.test(uploadId)) {
+      return res.status(400).send('Invalid media asset identifier.');
+    }
+
     await ensureMediaUploadsTable();
     const adapter = getDatabaseAdapter();
 
     const record = await adapter.queryOne<{ format: string; image_data: string; bytes: number }>(
-      'SELECT format, image_data, bytes FROM media_uploads WHERE id = ? OR public_id LIKE ?',
-      [uploadId, `%${uploadId}%`]
+      'SELECT format, image_data, bytes FROM media_uploads WHERE id = ?',
+      [uploadId]
     );
 
     if (!record || !record.image_data) {
@@ -166,6 +170,7 @@ router.get('/file/:filename', async (req: any, res: Response) => {
 
     res.setHeader('Content-Type', mime);
     res.setHeader('Content-Length', imgBuffer.length);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.end(imgBuffer);
   } catch (err: any) {

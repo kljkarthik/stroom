@@ -55,7 +55,7 @@ export const ALL_PERMISSIONS: AdminPermission[] = [
 
 export const ROLE_PERMISSIONS: Record<string, AdminPermission[]> = {
   super_admin: [...ALL_PERMISSIONS],
-  admin: ALL_PERMISSIONS.filter((p) => p !== 'settings.manage' ? true : true),
+  admin: ALL_PERMISSIONS.filter((p) => p !== 'settings.manage'),
   platform_admin: ALL_PERMISSIONS.filter((p) => p !== 'roles.assign' && p !== 'settings.manage'),
   event_manager: [
     'overview.view',
@@ -122,7 +122,7 @@ export function getRolePermissions(role?: string): AdminPermission[] {
 
 export function hasPermission(role: string | undefined, permission: AdminPermission): boolean {
   if (!role) return false;
-  if (role === 'super_admin' || role === 'admin') return true;
+  if (role === 'super_admin') return true;
   return getRolePermissions(role).includes(permission);
 }
 
@@ -132,7 +132,7 @@ export function hasAnyAdminAccess(role?: string): boolean {
 
 export function getAllowedSidebarSections(role?: string): string[] {
   const perms = new Set(getRolePermissions(role));
-  if (role === 'super_admin' || role === 'admin') {
+  if (role === 'super_admin') {
     ALL_PERMISSIONS.forEach((p) => perms.add(p));
   }
   const sections: string[] = [];

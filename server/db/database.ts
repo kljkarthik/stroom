@@ -1532,6 +1532,21 @@ function migratePhase6Tables() {
     if (!userCols.includes('account_status')) {
       db.prepare("ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'").run();
     }
+    if (!userCols.includes('token_version')) {
+      db.prepare('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0').run();
+    }
+
+    // Partial unique index enforcing single non-cancelled registration while preserving cancellation history,
+    // plus atomic uniqueness on coupon pass redemptions
+    try {
+      db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_coupon_redemptions_coupon_pass
+        ON coupon_redemptions(coupon_id, pass_code)
+        WHERE pass_code IS NOT NULL;
+      `);
+    } catch (idxErr) {
+      console.warn('[migratePhase6Tables] Notice creating idx_coupon_redemptions_coupon_pass:', idxErr);
+    }
 
     const cityCols = (db.prepare('PRAGMA table_info(cities)').all() as { name: string }[]).map((c) => c.name);
     if (!cityCols.includes('description')) db.prepare('ALTER TABLE cities ADD COLUMN description TEXT').run();
@@ -1612,12 +1627,16 @@ function migrateHistoricalEventRestrictions() {
   }> = [
     {
       name: 'event_registrations',
-      matchUnsafe: /REFERENCES\s+events\s*\(\s*id\s*\)\s+ON\s+DELETE\s+CASCADE/i,
+      matchUnsafe: /REFERENCES\s+events\s*\(\s*id\s*\)\s+ON\s+DELETE\s+CASCADE|UNIQUE\s*\(\s*event_id\s*,\s*user_id\s*\)/i,
       transformSql: (sql) =>
-        sql.replace(/REFERENCES\s+events\s*\(\s*id\s*\)\s+ON\s+DELETE\s+CASCADE/i, 'REFERENCES events(id) ON DELETE RESTRICT'),
+        sql
+          .replace(/REFERENCES\s+events\s*\(\s*id\s*\)\s+ON\s+DELETE\s+CASCADE/gi, 'REFERENCES events(id) ON DELETE RESTRICT')
+          .replace(/,\s*UNIQUE\s*\(\s*event_id\s*,\s*user_id\s*\)/gi, '')
+          .replace(/UNIQUE\s*\(\s*event_id\s*,\s*user_id\s*\)\s*,?/gi, ''),
       postIndexes: [
         'CREATE INDEX IF NOT EXISTS idx_registrations_user ON event_registrations(user_id)',
         'CREATE INDEX IF NOT EXISTS idx_registrations_event ON event_registrations(event_id)',
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_event_reg_active_unique ON event_registrations(event_id, user_id) WHERE checkin_status != 'cancelled'",
       ],
     },
     {
@@ -1663,7 +1682,7 @@ function migrateHistoricalEventRestrictions() {
       const cols = (db.prepare(`PRAGMA table_info(${tbl.name})`).all() as { name: string }[]).map((c) => c.name);
       const createNewSql = tbl
         .transformSql(row.sql)
-        .replace(new RegExp(`CREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?\\s+${tbl.name}`, 'i'), `CREATE TABLE ${tbl.name}_restricted_new`);
+        .replace(new RegExp(`CREATE\\s+TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?\\s+["'\`]?${tbl.name}["'\`]?`, 'i'), `CREATE TABLE ${tbl.name}_restricted_new`);
 
       db.pragma('foreign_keys = OFF');
       try {

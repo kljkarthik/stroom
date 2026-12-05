@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Allow: /discover
+Allow: /events
+Allow: /communities
+Allow: /about
+Allow: /partner-with-us
+Allow: /contact
+Disallow: /admin
+Disallow: /participant
+Disallow: /partner
+Disallow: /api/
+
+Sitemap: https://strangersroom.in/sitemap.xml

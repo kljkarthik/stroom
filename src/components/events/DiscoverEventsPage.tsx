@@ -41,19 +41,20 @@ interface DiscoverEventsPageProps {
   onOpenAuth?: (eventId?: string) => void;
 }
 
-// 10 Official STROOM Experience Categories
+// 11 Official STROOM Experience Categories (aligned with LandingPage slugs)
 const CATEGORIES = [
   { id: 'all', label: 'All Experiences', icon: Compass },
   { id: 'cricket', label: 'Box Cricket', icon: Trophy, isFlagship: true },
   { id: 'sports', label: 'Sports & Turf', icon: Activity },
   { id: 'gaming', label: 'Gaming & Esports', icon: Gamepad2 },
-  { id: 'cafe', label: 'Café Meetups', icon: Coffee },
-  { id: 'movie', label: 'Movie Screenings', icon: Film },
-  { id: 'fitness', label: 'Fitness & Outdoor', icon: Activity },
-  { id: 'cycling', label: 'Cycling & Runs', icon: Bike },
+  { id: 'cafe_meetup', label: 'Café Meetups', icon: Coffee },
+  { id: 'movies', label: 'Movie Screenings', icon: Film },
+  { id: 'travel', label: 'Travel & Getaways', icon: Compass },
+  { id: 'fitness', label: 'Fitness & Wellness', icon: Activity },
+  { id: 'cycling', label: 'Cycling & Outdoors', icon: Bike },
   { id: 'networking', label: 'Networking', icon: Briefcase },
-  { id: 'creative', label: 'Art & Pottery', icon: Palette },
-  { id: 'social', label: 'Board Games & Trivia', icon: Users },
+  { id: 'creativity', label: 'Creative Communities', icon: Palette },
+  { id: 'social', label: 'Social Gatherings', icon: Users },
 ];
 
 const CITIES = [
@@ -116,16 +117,20 @@ export const DiscoverEventsPage: React.FC<DiscoverEventsPageProps> = ({
   };
 
   useEffect(() => {
-    fetchEvents();
-  }, [selectedCity, selectedCategory, priceFilter, timeframe]);
+    setSelectedCategory(initialCategory || 'all');
+  }, [initialCategory]);
 
-  // Debounced search
   useEffect(() => {
+    setSelectedCity(initialCity || 'all');
+  }, [initialCity]);
+
+  useEffect(() => {
+    const delay = searchQuery.trim() ? 320 : 0;
     const handler = setTimeout(() => {
       fetchEvents();
-    }, 350);
+    }, delay);
     return () => clearTimeout(handler);
-  }, [searchQuery]);
+  }, [selectedCity, selectedCategory, priceFilter, timeframe, searchQuery]);
 
   const handleOpenRegistration = (ev: Event) => {
     if (!isAuthenticated) {
@@ -191,19 +196,21 @@ export const DiscoverEventsPage: React.FC<DiscoverEventsPageProps> = ({
           </div>
 
           {/* Search Bar & City Selector */}
-          <div className="mt-8 grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div className="mt-8 grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
             {/* Search Input */}
-            <div className="md:col-span-8 relative">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+            <div className="md:col-span-6 lg:col-span-7 relative">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
               <input
                 type="text"
+                aria-label="Search experiences by event title, venue, locality, or interest"
                 placeholder="Search by event title, venue, locality, or interest..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-11 pr-4 py-3 bg-white border border-stroom-borderLight rounded-2xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-stroom-orange focus:border-transparent shadow-xs placeholder-stone-400"
+                className="w-full pl-11 pr-16 py-3 bg-white border border-stroom-borderLight rounded-2xl text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-stroom-orange focus:border-transparent shadow-xs placeholder-stone-400"
               />
               {searchQuery && (
                 <button
+                  type="button"
                   onClick={() => setSearchQuery('')}
                   className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-stone-400 hover:text-stroom-black"
                 >
@@ -213,12 +220,13 @@ export const DiscoverEventsPage: React.FC<DiscoverEventsPageProps> = ({
             </div>
 
             {/* City Selector */}
-            <div className="md:col-span-4 flex items-center bg-white p-1 rounded-2xl border border-stroom-borderLight shadow-xs overflow-x-auto">
+            <div className="md:col-span-6 lg:col-span-5 flex items-center gap-1 bg-white p-1.5 rounded-2xl border border-stroom-borderLight shadow-xs overflow-x-auto no-scrollbar">
               {CITIES.map((c) => (
                 <button
                   key={c.id}
+                  type="button"
                   onClick={() => setSelectedCity(c.id)}
-                  className={`flex-1 min-w-[70px] py-2 px-2.5 rounded-xl text-xs font-extrabold text-center transition-all ${
+                  className={`whitespace-nowrap shrink-0 py-2 px-3 rounded-xl text-xs font-extrabold text-center transition-all ${
                     selectedCity === c.id
                       ? 'bg-stroom-orange text-white shadow-xs'
                       : 'text-stroom-charcoal/80 hover:text-stroom-black hover:bg-stroom-cream/50'
@@ -231,15 +239,16 @@ export const DiscoverEventsPage: React.FC<DiscoverEventsPageProps> = ({
           </div>
 
           {/* Category Chips Bar */}
-          <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2 scrollbar-thin">
+          <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
             {CATEGORIES.map((cat) => {
               const Icon = cat.icon;
               const isSelected = selectedCategory === cat.id;
               return (
                 <button
                   key={cat.id}
+                  type="button"
                   onClick={() => setSelectedCategory(cat.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition-all ${
+                  className={`shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border transition-all ${
                     isSelected
                       ? 'bg-stroom-black text-white border-stroom-black shadow-brand'
                       : 'bg-white text-stroom-charcoal border-stroom-borderLight hover:border-stroom-orange/60 hover:bg-stroom-cream/40'
@@ -401,7 +410,11 @@ export const DiscoverEventsPage: React.FC<DiscoverEventsPageProps> = ({
                     <img
                       src={ev.image_url}
                       alt={ev.title}
+                      loading="lazy"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).src = 'https://images.unsplash.com/photo-1511632765486-a01980e01a18?w=800&auto=format&fit=crop&q=80';
+                      }}
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
 

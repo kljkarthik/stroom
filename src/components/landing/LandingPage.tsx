@@ -1,10 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { StroomLogo } from '../common/StroomLogo';
 import { EmptyState } from '../common/EmptyState';
-import { RegistrationModal, EventDetails } from '../modals/RegistrationModal';
-import { PartnerProposalModal } from '../modals/PartnerProposalModal';
-import { HostEventModal } from '../modals/HostEventModal';
+import type { EventDetails } from '../modals/RegistrationModal';
 import { api } from '../../services/api';
+
+const RegistrationModal = React.lazy(() =>
+  import('../modals/RegistrationModal').then((m) => ({ default: m.RegistrationModal }))
+);
+const PartnerProposalModal = React.lazy(() =>
+  import('../modals/PartnerProposalModal').then((m) => ({ default: m.PartnerProposalModal }))
+);
+const HostEventModal = React.lazy(() =>
+  import('../modals/HostEventModal').then((m) => ({ default: m.HostEventModal }))
+);
 import { useAuth } from '../../context/AuthContext';
 import {
   Users,
@@ -44,7 +52,7 @@ import {
 interface LandingPageProps {
   onGoToAuth: () => void;
   onGoToParticipant: () => void;
-  onGoToDiscover?: (category?: string) => void;
+  onGoToDiscover?: (category?: string, city?: string) => void;
   onGoToEventDetails?: (eventId: string) => void;
   onGoToCommunities?: (category?: string) => void;
   onGoToCommunityDetails?: (communityId: string) => void;
@@ -160,7 +168,7 @@ const LAUNCH_CITIES = [
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
     description: 'Flagship Launch Hub. Active cricket turfs, artisanal café mixers, and gaming nights across Jubilee Hills & Gachibowli.',
     areas: ['Jubilee Hills', 'Gachibowli', 'Kondapur', 'Hitec City'],
-    image: 'https://images.unsplash.com/photo-1588416936097-41850ab3d86d?w=800&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1588416936097-41850ab3d86d?w=600&auto=format&fm=webp&fit=crop&q=75',
     isOpen: true,
   },
   {
@@ -172,7 +180,7 @@ const LAUNCH_CITIES = [
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
     description: 'Premier Expansion Hub. Weekend turf tournaments, open-air cafe meetups, and cycling squads in FC Road & Koregaon Park.',
     areas: ['Koregaon Park', 'FC Road', 'Baner', 'Viman Nagar'],
-    image: 'https://images.unsplash.com/photo-1595658658481-d53d3f999875?w=800&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1595658658481-d53d3f999875?w=600&auto=format&fm=webp&fit=crop&q=75',
     isOpen: true,
   },
   {
@@ -184,7 +192,7 @@ const LAUNCH_CITIES = [
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-300',
     description: 'Coastal Arena & Social Mixer Hub. Sunset runs, turf showdowns, and acoustic cafe evenings across Bandra & BKC.',
     areas: ['Bandra West', 'BKC', 'Juhu', 'Lower Parel'],
-    image: 'https://images.unsplash.com/photo-1570168007204-dfb528c6958f?w=800&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1570168007204-dfb528c6958f?w=600&auto=format&fm=webp&fit=crop&q=75',
     isOpen: false,
   },
   {
@@ -196,7 +204,7 @@ const LAUNCH_CITIES = [
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-300',
     description: 'Capital Social Hub. Weekend box cricket leagues, cultural walks, and founders coffee meetups across Hauz Khas & CP.',
     areas: ['Hauz Khas', 'Connaught Place', 'South Extension', 'Cyber Hub'],
-    image: 'https://images.unsplash.com/photo-1587474260584-136574528ed5?w=800&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1587474260584-136574528ed5?w=600&auto=format&fm=webp&fit=crop&q=75',
     isOpen: false,
   },
   {
@@ -208,7 +216,7 @@ const LAUNCH_CITIES = [
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-300',
     description: 'Tech & Social Circle Hub. Sunset cycling trails, board game showdowns, and rooftop coffee gatherings across Indiranagar.',
     areas: ['Indiranagar', 'Koramangala', 'HSR Layout', 'Whitefield'],
-    image: 'https://images.unsplash.com/photo-1596176530529-78163a4f7af2?w=800&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1596176530529-78163a4f7af2?w=600&auto=format&fm=webp&fit=crop&q=75',
     isOpen: false,
   },
   {
@@ -220,7 +228,7 @@ const LAUNCH_CITIES = [
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-300',
     description: 'Cultural & Meetup Hub. Evening chai circles, heritage photo walks, and friendly neighborhood turf sports across Park Street.',
     areas: ['Park Street', 'Salt Lake', 'New Town', 'Ballygunge'],
-    image: 'https://images.unsplash.com/photo-1558431382-27e303142255?w=800&auto=format&fit=crop&q=80',
+    image: 'https://images.unsplash.com/photo-1558431382-27e303142255?w=600&auto=format&fm=webp&fit=crop&q=75',
     isOpen: false,
   },
 ];
@@ -243,9 +251,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPartnerModalOpen, setIsPartnerModalOpen] = useState(false);
   const [isHostModalOpen, setIsHostModalOpen] = useState(false);
-
-  // Policy Modal states
-  const [policyModalType, setPolicyModalType] = useState<'privacy' | 'terms' | null>(null);
 
   // Real backend data states
   const [backendEvents, setBackendEvents] = useState<any[]>([]);
@@ -316,10 +321,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Immersive Full-Bleed Cinematic Background Photograph */}
         <div className="absolute inset-0 pointer-events-none select-none overflow-hidden bg-stone-950">
           <img
-            src="https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=2560&q=85"
+            src="https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fm=webp&fit=crop&w=1200&q=76"
+            srcSet="https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fm=webp&fit=crop&w=720&q=72 720w, https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fm=webp&fit=crop&w=1200&q=76 1200w, https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fm=webp&fit=crop&w=1800&q=78 1800w"
+            sizes="100vw"
+            width={1200}
+            height={800}
             alt="STROOM Community Meetups and Experiences"
             className="w-full h-full object-cover object-[center_35%] filter brightness-[0.72] contrast-[1.08] animate-hero-bg"
             loading="eager"
+            fetchPriority="high"
             decoding="async"
           />
         </div>
@@ -363,7 +373,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onGoToDiscover?.()}
-              className="w-full sm:w-auto h-13 sm:h-14 px-8 sm:px-9 rounded-2xl bg-gradient-to-r from-stroom-orange to-stroom-deep text-white font-extrabold text-sm sm:text-base shadow-brand-lg hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2.5 group cursor-pointer"
+              className="w-full sm:w-auto h-12 sm:h-14 px-8 sm:px-9 rounded-2xl bg-gradient-to-r from-stroom-orange to-stroom-deep text-white font-extrabold text-sm sm:text-base shadow-brand-lg hover:brightness-110 active:scale-[0.99] transition-all flex items-center justify-center gap-2.5 group cursor-pointer"
             >
               <Compass className="w-5 h-5 group-hover:rotate-45 transition-transform duration-300" />
               <span>Explore Experiences</span>
@@ -373,7 +383,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => onGoToCommunities ? onGoToCommunities() : onGoToDiscover?.()}
-              className="w-full sm:w-auto h-13 sm:h-14 px-8 sm:px-9 rounded-2xl bg-white/10 hover:bg-white/20 backdrop-blur-md border-2 border-white/25 text-white font-extrabold text-sm sm:text-base shadow-sm transition-all flex items-center justify-center gap-2.5 cursor-pointer"
+              className="w-full sm:w-auto h-12 sm:h-14 px-8 sm:px-9 rounded-2xl bg-white/10 hover:bg-white/20 backdrop-blur-md border-2 border-white/25 text-white font-extrabold text-sm sm:text-base shadow-sm transition-all flex items-center justify-center gap-2.5 cursor-pointer"
             >
               <Users className="w-5 h-5 text-stroom-orange" />
               <span>Discover Communities</span>
@@ -403,7 +413,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           
           <div className="text-center max-w-2xl mx-auto mb-14">
-            <span className="text-xs font-black uppercase tracking-widest text-stroom-deep">
+            <span className="text-xs font-black uppercase tracking-widest text-brand-700">
               The Real-World Platform
             </span>
             <h2 className="text-3xl sm:text-4xl font-black text-stroom-black mt-2 font-display">
@@ -429,7 +439,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Box cricket under floodlights, artisanal café mixers, board game tournaments, and outdoor cycling trails. You connect over things you already love doing.
                 </p>
               </div>
-              <div className="mt-6 pt-4 border-t border-stroom-cream flex items-center gap-2 text-xs font-extrabold text-stroom-deep">
+              <div className="mt-6 pt-4 border-t border-stroom-cream flex items-center gap-2 text-xs font-extrabold text-brand-700">
                 <span>10 Curated Categories</span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </div>
@@ -448,7 +458,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Every attendee shows up solo or with friends specifically to expand their circle. Our certified hosts facilitate introductions so there's zero awkwardness.
                 </p>
               </div>
-              <div className="mt-6 pt-4 border-t border-stroom-cream flex items-center gap-2 text-xs font-extrabold text-stroom-deep">
+              <div className="mt-6 pt-4 border-t border-stroom-cream flex items-center gap-2 text-xs font-extrabold text-brand-700">
                 <span>Inclusive Community</span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </div>
@@ -467,7 +477,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   All experiences take place in hand-selected, verified venues—from premium sports turfs to third-wave specialty roasters and gaming lounges.
                 </p>
               </div>
-              <div className="mt-6 pt-4 border-t border-stroom-cream flex items-center gap-2 text-xs font-extrabold text-stroom-deep">
+              <div className="mt-6 pt-4 border-t border-stroom-cream flex items-center gap-2 text-xs font-extrabold text-brand-700">
                 <span>Safe & Certified Spots</span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </div>
@@ -486,8 +496,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           
           <div className="flex flex-col md:flex-row md:items-end justify-between mb-8">
             <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-stroom-orange/15 text-stroom-deep border border-stroom-orange/30 text-xs font-black uppercase tracking-widest">
-                <Flame className="w-3.5 h-3.5 text-stroom-orange" />
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-100 text-brand-800 border border-brand-200 text-xs font-black uppercase tracking-widest">
+                <Flame className="w-3.5 h-3.5 text-brand-700" />
                 Live Season Schedule
               </div>
               <h2 className="text-3xl sm:text-4xl font-black text-stroom-black mt-2 font-display">
@@ -508,7 +518,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={() => setSelectedCityId(c.id)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
                     selectedCityId === c.id
-                      ? 'bg-stroom-orange text-white shadow-brand'
+                      ? 'bg-brand-700 text-white shadow-brand'
                       : 'bg-white text-stroom-charcoal hover:bg-stroom-cream border border-stroom-borderLight'
                   }`}
                 >
@@ -549,6 +559,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <img
                           src={ev.image_url}
                           alt={ev.title}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-stroom-black/80 via-transparent to-transparent" />
@@ -604,7 +616,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     {/* Card Footer */}
                     <div className="p-5 pt-0 border-t border-stroom-cream mt-2 flex items-center justify-between">
                       <div>
-                        <span className="text-[10px] text-stroom-charcoal/60 uppercase font-black block">Access</span>
+                        <span className="text-[10px] text-stroom-charcoal/80 uppercase font-black block">Access</span>
                         <span className="text-sm font-black text-stroom-black">{details.entryFee}</span>
                       </div>
 
@@ -636,8 +648,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               icon={Compass}
               title="New Experiences Coming Soon"
               description="We are curating upcoming weekend sessions. Be among the first to propose an experience or host in your city."
-              secondaryActionText="Browse All Open Cities"
-              onSecondaryAction={() => setSelectedCityId('all')}
+              secondaryActionText={selectedCityId === 'all' ? 'Explore Experiences Directory' : 'Browse All Open Cities'}
+              onSecondaryAction={() => {
+                if (selectedCityId === 'all') {
+                  onGoToDiscover?.();
+                } else {
+                  setSelectedCityId('all');
+                }
+              }}
               actionText={onGoToPartnerWithUs ? "Submit an Event" : undefined}
               onAction={onGoToPartnerWithUs}
             />
@@ -645,7 +663,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {/* 10 Category Quick Pills */}
           <div className="mt-12 pt-8 border-t border-stroom-borderLight">
-            <p className="text-[10px] font-black uppercase tracking-widest text-stroom-charcoal/60 mb-4 text-center">
+            <p className="text-[10px] font-black uppercase tracking-widest text-stroom-charcoal/80 mb-4 text-center">
               Explore Experiences by Passion
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
@@ -709,7 +727,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           
           <div className="text-center max-w-2xl mx-auto mb-12">
-            <span className="text-xs font-black uppercase tracking-widest text-stroom-orange">
+            <span className="text-xs font-black uppercase tracking-widest text-brand-700">
               National Footprint
             </span>
             <h2 className="text-3xl sm:text-4xl font-black text-stroom-black mt-2 font-display">
@@ -731,6 +749,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <img
                       src={city.image}
                       alt={city.name}
+                      width={600}
+                      height={360}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
@@ -765,7 +787,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       type="button"
                       onClick={() => {
                         setSelectedCityId(city.id);
-                        onGoToDiscover?.(city.id);
+                        onGoToDiscover?.(undefined, city.id);
                       }}
                       className="w-full py-2.5 rounded-xl bg-gradient-to-r from-stroom-orange to-stroom-deep text-white font-extrabold text-xs shadow-brand hover:brightness-105 active:scale-98 transition-all flex items-center justify-center gap-1.5"
                     >
@@ -773,7 +795,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <span>Explore {city.name} Experiences</span>
                     </button>
                   ) : (
-                    <div className="w-full py-2.5 rounded-xl bg-stone-100 border border-stone-200 text-stone-500 font-bold text-xs text-center flex items-center justify-center gap-1.5 cursor-not-allowed">
+                    <div className="w-full py-2.5 rounded-xl bg-stone-100 border border-stone-200 text-stone-600 font-bold text-xs text-center flex items-center justify-center gap-1.5 cursor-not-allowed">
                       <Clock className="w-3.5 h-3.5" />
                       <span>Waitlist Open • Registrations Coming Soon</span>
                     </div>
@@ -891,203 +913,46 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       {/* ==================================================
-          FOOTER
-          ================================================== */}
-      <footer className="bg-stroom-black text-white pt-16 pb-8 border-t border-stroom-borderDark relative">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-12 border-b border-stroom-borderDark">
-            
-            {/* Logo and Brand Narrative */}
-            <div className="md:col-span-4 space-y-4">
-              <StroomLogo variant="light" size="lg" showSubtitle={true} />
-              <p className="text-xs text-stroom-cream/80 max-w-sm mt-3 leading-relaxed">
-                STRANGERS ROOM (STROOM) brings people together through shared interests, activities, and real-world experiences. Strangers Today. Stories Tomorrow.
-              </p>
-              <div className="flex items-center gap-3 pt-2">
-                <a
-                  href="https://instagram.com/stroom.club"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-9 h-9 rounded-full bg-stone-800 hover:bg-stroom-orange flex items-center justify-center text-white transition-colors"
-                  title="STROOM Instagram"
-                >
-                  <Share2 className="w-4 h-4" />
-                </a>
-                <button
-                  type="button"
-                  onClick={onGoToContact}
-                  className="w-9 h-9 rounded-full bg-stone-800 hover:bg-stroom-orange flex items-center justify-center text-white transition-colors"
-                  title="Contact Support"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoToAbout}
-                  className="w-9 h-9 rounded-full bg-stone-800 hover:bg-stroom-orange flex items-center justify-center text-white transition-colors"
-                  title="About STROOM"
-                >
-                  <Globe className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Public Navigation */}
-            <div className="md:col-span-3 space-y-3">
-              <h4 className="text-xs font-black uppercase tracking-wider text-stroom-orange">
-                Explore Platform
-              </h4>
-              <ul className="space-y-2 text-xs text-stroom-cream/70 font-semibold">
-                <li><button type="button" onClick={() => onGoToDiscover?.()} className="hover:text-white transition-colors">Discover Experiences</button></li>
-                <li><button type="button" onClick={() => onGoToCommunities?.()} className="hover:text-white transition-colors">Communities</button></li>
-                <li><button type="button" onClick={onGoToAbout} className="hover:text-white transition-colors">About STROOM</button></li>
-                <li><button type="button" onClick={onGoToPartnerWithUs} className="hover:text-white transition-colors">Partner With Us</button></li>
-                <li><button type="button" onClick={onGoToFaqs} className="hover:text-white transition-colors">Frequently Asked Questions</button></li>
-              </ul>
-            </div>
-
-            {/* Launch City Hubs */}
-            <div className="md:col-span-2 space-y-3">
-              <h4 className="text-xs font-black uppercase tracking-wider text-stroom-orange">
-                Launch Hubs
-              </h4>
-              <ul className="space-y-2 text-xs text-stroom-cream/70 font-semibold">
-                <li><span className="text-white font-bold">Hyderabad</span> (Open)</li>
-                <li><span className="text-white font-bold">Pune</span> (Open)</li>
-                <li><span>Mumbai</span> (Coming Soon)</li>
-                <li><span>Delhi</span> (Coming Soon)</li>
-                <li><span>Bangalore</span> (Coming Soon)</li>
-                <li><span>Kolkata</span> (Coming Soon)</li>
-              </ul>
-            </div>
-
-            {/* Contact Information & Legal Links */}
-            <div className="md:col-span-3 space-y-3">
-              <h4 className="text-xs font-black uppercase tracking-wider text-stroom-orange">
-                Contact & Support
-              </h4>
-              <div className="space-y-2 text-xs text-stroom-cream/70 font-medium">
-                <p className="flex items-center gap-2">
-                  <Mail className="w-3.5 h-3.5 text-stroom-orange shrink-0" />
-                  <span>community@stroom.club</span>
-                </p>
-                <p className="flex items-center gap-2">
-                  <Phone className="w-3.5 h-3.5 text-stroom-orange shrink-0" />
-                  <span>+91 80 4920 8800 (Mon-Sat)</span>
-                </p>
-              </div>
-
-              <div className="pt-3 border-t border-stone-800 flex items-center gap-4 text-xs text-stroom-cream/60">
-                <button
-                  type="button"
-                  onClick={() => setPolicyModalType('privacy')}
-                  className="hover:text-white hover:underline transition-colors"
-                >
-                  Privacy Policy
-                </button>
-                <span>•</span>
-                <button
-                  type="button"
-                  onClick={() => setPolicyModalType('terms')}
-                  className="hover:text-white hover:underline transition-colors"
-                >
-                  Terms & Conditions
-                </button>
-              </div>
-            </div>
-
-          </div>
-
-          {/* Bottom Copyright */}
-          <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-stone-500 gap-4">
-            <p>© {new Date().getFullYear()} STROOM (STRANGERS ROOM). All rights reserved.</p>
-            <p className="text-stroom-orange font-bold">
-              "Strangers Today. Stories Tomorrow."
-            </p>
-          </div>
-        </div>
-      </footer>
-
-      {/* ==================================================
           MODALS
           ================================================== */}
 
       {/* Registration Modal */}
-      <RegistrationModal
-        event={selectedEvent}
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setSelectedEvent(null);
-        }}
-        onOpenAuth={onOpenAuth}
-        onRegistrationSuccess={() => {
-          loadEvents();
-          if (onGoToParticipant) onGoToParticipant();
-        }}
-      />
-
-      {/* Partner Proposal Modal */}
-      <PartnerProposalModal
-        isOpen={isPartnerModalOpen}
-        onClose={() => setIsPartnerModalOpen(false)}
-      />
-
-      {/* Host Event Modal */}
-      <HostEventModal
-        isOpen={isHostModalOpen}
-        onClose={() => setIsHostModalOpen(false)}
-      />
-
-      {/* Privacy Policy Modal */}
-      {policyModalType === 'privacy' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden max-h-[85vh] flex flex-col">
-            <div className="p-6 border-b border-stroom-borderLight flex items-center justify-between bg-stroom-ivory">
-              <h3 className="text-lg font-black text-stroom-black font-display">STROOM Privacy Policy</h3>
-              <button
-                type="button"
-                onClick={() => setPolicyModalType(null)}
-                className="w-8 h-8 rounded-full bg-stone-200 hover:bg-stone-300 flex items-center justify-center text-stone-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-4 text-xs text-stroom-charcoal/90 leading-relaxed font-sans">
-              <p><strong>Effective Date:</strong> January 2026</p>
-              <p>STROOM ("Strangers Room") is committed to safeguarding the privacy and personal security of all community participants, partners, and organizers.</p>
-              <p><strong>1. Information Collection:</strong> We collect details such as your name, contact information, profile preferences, and attendance history when registering for events or joining community circles.</p>
-              <p><strong>2. Use of Information:</strong> Collected data is strictly used to facilitate event check-ins, generate digital verified entry passes, match shared interest circles, and coordinate safety with venue hosts.</p>
-              <p><strong>3. Photo and Media:</strong> Photographs taken during public community gatherings may be used for verified community storytelling only with member authorization.</p>
-              <p><strong>4. Data Security:</strong> Passwords are encrypted with cryptographic salts. We do not sell or lease personal data to external advertisers.</p>
-            </div>
-          </div>
-        </div>
+      {isModalOpen && (
+        <Suspense fallback={null}>
+          <RegistrationModal
+            event={selectedEvent}
+            isOpen={isModalOpen}
+            onClose={() => {
+              setIsModalOpen(false);
+              setSelectedEvent(null);
+            }}
+            onOpenAuth={onOpenAuth}
+            onRegistrationSuccess={() => {
+              loadEvents();
+              if (onGoToParticipant) onGoToParticipant();
+            }}
+          />
+        </Suspense>
       )}
 
-      {/* Terms and Conditions Modal */}
-      {policyModalType === 'terms' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
-          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden max-h-[85vh] flex flex-col">
-            <div className="p-6 border-b border-stroom-borderLight flex items-center justify-between bg-stroom-ivory">
-              <h3 className="text-lg font-black text-stroom-black font-display">STROOM Terms of Participation</h3>
-              <button
-                type="button"
-                onClick={() => setPolicyModalType(null)}
-                className="w-8 h-8 rounded-full bg-stone-200 hover:bg-stone-300 flex items-center justify-center text-stone-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-4 text-xs text-stroom-charcoal/90 leading-relaxed font-sans">
-              <p><strong>Community Standard:</strong> STROOM experiences are built on mutual respect, friendly collaboration, and safe, inclusive community interaction.</p>
-              <p><strong>1. Code of Conduct:</strong> Harassment, discriminatory speech, uninvited physical contact, or disruptive actions will result in immediate pass revocation and permanent ban from STROOM.</p>
-              <p><strong>2. Event Passes:</strong> Passes are issued individually to verified users and are non-transferable at the gate terminal scanner.</p>
-              <p><strong>3. Cancellations & Seats:</strong> When cancelling an event pass, notice must be provided through the Participant Hub so released seats can be made available to members on waitlists.</p>
-              <p><strong>4. Safety:</strong> Sports and outdoor activities require attendees to adhere to turf guidelines and prioritize personal safety and the safety of teammates.</p>
-            </div>
-          </div>
-        </div>
+      {/* Partner Proposal Modal */}
+      {isPartnerModalOpen && (
+        <Suspense fallback={null}>
+          <PartnerProposalModal
+            isOpen={isPartnerModalOpen}
+            onClose={() => setIsPartnerModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Host Event Modal */}
+      {isHostModalOpen && (
+        <Suspense fallback={null}>
+          <HostEventModal
+            isOpen={isHostModalOpen}
+            onClose={() => setIsHostModalOpen(false)}
+          />
+        </Suspense>
       )}
 
     </div>

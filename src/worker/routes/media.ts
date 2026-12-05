@@ -146,6 +146,26 @@ async function authenticateUserJwt(
 
   const result = await verifyWorkerJwt(token, jwtSecret);
   if (result.valid && result.payload) {
+    // Enforce token_version check when D1 users table contains this user
+    if (c.env?.DB && result.payload.id) {
+      try {
+        const userRow = (await c.env.DB.prepare(
+          'SELECT account_status, token_version FROM users WHERE id = ?'
+        )
+          .bind(result.payload.id)
+          .first()) as { account_status?: string; token_version?: number } | null;
+        if (userRow) {
+          if (userRow.account_status === 'suspended') {
+            return { authenticated: false, reason: 'Account suspended.' };
+          }
+          if (Number(result.payload.tv ?? 0) !== Number(userRow.token_version ?? 0)) {
+            return { authenticated: false, reason: 'JWT token has been revoked.' };
+          }
+        }
+      } catch {
+        // Fallback cleanly if token_version column is absent in unmigrated test D1 DBs
+      }
+    }
     return { authenticated: true, user: result.payload };
   }
 

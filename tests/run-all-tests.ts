@@ -4,9 +4,10 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
-import { db, createDatabaseBackup, verifyPassword } from '../server/db/database';
+import { db, createDatabaseBackup, verifyPassword, hashPassword, initDatabase } from '../server/db/database';
 import { config } from '../server/config/env';
 import { resetRateLimiters } from '../server/middleware/rateLimit';
+import { getEventsExclusionSql, getUsersExclusionSql } from '../server/services/productionSafetyFilter';
 
 let server: http.Server;
 const TEST_PORT = 5055;
@@ -40,9 +41,84 @@ async function runTests() {
   console.log('======================================================\n');
 
   // Dynamically import app so NODE_ENV=test is already active
+  initDatabase();
   const { default: app } = await import('../server/index');
   server = app.listen(TEST_PORT);
   await new Promise((r) => setTimeout(r, 600));
+
+  // Seed isolated QA fixtures in disposable DB (never touches data/stroom.db)
+  const adminPw = hashPassword('Admin@123');
+  const staffPw = hashPassword('Staff@123');
+  const partnerPw = hashPassword('Partner@123');
+  const qaSeeds = [
+    ['usr_qa_admin', 'qa_admin@qa.stroom.invalid', adminPw, 'QA Admin', 'admin', 'COMPLETED'],
+    ['usr_qa_superadmin', 'qa_superadmin@qa.stroom.invalid', adminPw, 'QA Super Admin', 'super_admin', 'COMPLETED'],
+    ['usr_qa_events_mgr', 'qa_events_mgr@qa.stroom.invalid', staffPw, 'QA Events Manager', 'event_manager', 'COMPLETED'],
+    ['usr_qa_checkin_staff', 'qa_checkin_staff@qa.stroom.invalid', staffPw, 'QA Checkin Staff', 'checkin_staff', 'COMPLETED'],
+    ['usr_qa_hyd_partner', 'qa_hyd_partner@qa.stroom.invalid', partnerPw, 'QA Hyderabad Partner', 'venue_partner', 'COMPLETED'],
+    ['usr_qa_pune_partner', 'qa_pune_partner@qa.stroom.invalid', partnerPw, 'QA Pune Partner', 'venue_partner', 'COMPLETED'],
+    ['usr_qa_nopass', 'qa_nopass@qa.stroom.invalid', '', 'QA No Password Account', 'user', 'NOT_STARTED'],
+  ];
+  for (const [id, email, pwHash, fullName, role, onb] of qaSeeds) {
+    db.prepare(`
+      INSERT OR REPLACE INTO users (id, email, password_hash, full_name, member_id, role, city, account_status, onboarding_status, token_version)
+      VALUES (?, ?, ?, ?, ?, ?, 'Hyderabad', 'active', ?, 0)
+    `).run(id, email, pwHash, fullName, `STR-QA-${id.slice(-4).toUpperCase()}`, role, onb);
+  }
+  db.prepare(`
+    INSERT OR IGNORE INTO cities (id, name, state, is_active, launch_order)
+    VALUES ('city_hyd', 'Hyderabad', 'Telangana', 1, 1),
+           ('city_pune', 'Pune', 'Maharashtra', 1, 2),
+           ('city_blr', 'Bangalore', 'Karnataka', 1, 3)
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO partner_accounts (id, owner_user_id, business_name, category, contact_person, contact_email, contact_phone, city, address, capacity, verification_status, onboarding_step)
+    VALUES ('ptr_qa_hyd', 'usr_qa_hyd_partner', 'QA Jubilee Roastery', 'Cafe & Restaurant', 'QA Hyd Host', 'qa_hyd_partner@qa.stroom.invalid', '+91 98490 00001', 'Hyderabad', 'Road 36, Jubilee Hills', 80, 'Verified', 4),
+           ('ptr_qa_pune', 'usr_qa_pune_partner', 'QA Koregaon Lounge', 'Cafe & Lounge', 'QA Pune Host', 'qa_pune_partner@qa.stroom.invalid', '+91 98490 00002', 'Pune', 'Lane 7, Koregaon Park', 70, 'Verified', 4)
+  `).run();
+  db.prepare(`
+    INSERT OR IGNORE INTO partner_users (id, partner_id, user_id, partner_role)
+    VALUES ('pu_qa_hyd', 'ptr_qa_hyd', 'usr_qa_hyd_partner', 'owner'),
+           ('pu_qa_pune', 'ptr_qa_pune', 'usr_qa_pune_partner', 'owner')
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO venues (id, city_id, partner_id, name, area, address, capacity, partner_type, contact_name, contact_email, contact_phone, is_verified, partnership_tier, status)
+    VALUES ('ven_qa_hyd_cafe', 'city_hyd', 'ptr_qa_hyd', 'QA Third Wave Jubilee', 'Jubilee Hills', 'Road No 36, Jubilee Hills', 80, 'cafe', 'QA Host', 'qa_hyd_partner@qa.stroom.invalid', '9999999901', 1, 'Gold', 'active'),
+           ('ven_qa_hyd_turf', 'city_hyd', 'ptr_qa_hyd', 'QA Turf Arena Madhapur', 'Madhapur', '100ft Rd, Madhapur', 120, 'sports', 'QA Host', 'qa_hyd_partner@qa.stroom.invalid', '9999999902', 1, 'Standard', 'active'),
+           ('ven_qa_pune_cafe', 'city_pune', 'ptr_qa_pune', 'QA Koregaon Brew', 'Koregaon Park', 'Lane 7, KP', 60, 'cafe', 'QA Pune Host', 'qa_pune_partner@qa.stroom.invalid', '9999999903', 1, 'Standard', 'active'),
+           ('ven_qa_blr_hub', 'city_blr', NULL, 'QA Indiranagar Loft', 'Indiranagar', '12th Main, Indiranagar', 50, 'creative', 'QA Blr Host', 'qa_blr@qa.stroom.invalid', '9999999904', 1, 'Standard', 'active')
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO events (id, city_id, venue_id, title, category, event_date, event_time, description, seats_total, seats_booked, entry_fee, status, is_flagship, image_url, created_by)
+    VALUES ('evt_qa_hyd_paid', 'city_hyd', 'ven_qa_hyd_cafe', 'Hyderabad Cricket & Coffee Mixer', 'cricket', '2026-12-28', '18:00', 'Curated evening meetup for cricket fans', 60, 0, '₹500', 'published', 1, 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800', 'usr_qa_admin'),
+           ('evt_qa_hyd_free', 'city_hyd', 'ven_qa_hyd_turf', 'Jubilee Sunrise Walk & Chai', 'cafe_meetup', '2026-12-29', '07:30', 'Open free morning community walk', 40, 0, 'Free Entry', 'published', 0, 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800', 'usr_qa_admin'),
+           ('evt_qa_pune_upcoming', 'city_pune', 'ven_qa_pune_cafe', 'Pune Acoustic Storytelling Night', 'creativity', '2026-12-30', '19:00', 'Weekend acoustic stories and coffee', 50, 2, '₹350', 'published', 1, 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=800', 'usr_qa_admin'),
+           ('evt_qa_past_01', 'city_hyd', 'ven_qa_hyd_cafe', 'Hyderabad Founders Monsoon Meetup', 'networking', '2025-09-12', '18:00', 'Concluded founders mixer', 40, 35, 'Free Entry', 'completed', 0, 'https://images.unsplash.com/photo-1515169067868-5387ec356754?w=800', 'usr_qa_admin')
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO communities (id, name, slug, city_id, category, description, image_url, organizer_name, organizer_role, organizer_avatar, member_count, meeting_schedule, guidelines, status)
+    VALUES ('comm_qa_hyd_cricket', 'Hyderabad Cricket Circle', 'hyd-cricket-circle', 'city_hyd', 'Cricket & Sports', 'Weekly turf cricket & fan meetups', 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800', 'QA Captain', 'Community Host', 'https://api.dicebear.com/7.x/avataaars/svg?seed=QACaptain', 2, 'Every Saturday', 'Be welcoming and respectful', 'published'),
+           ('comm_qa_hyd_cafe', 'Hyderabad Coffee Explorers', 'hyd-coffee-explorers', 'city_hyd', 'Cafe Meetups', 'Specialty coffee tasting circles', 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800', 'QA Roaster', 'Community Host', 'https://api.dicebear.com/7.x/avataaars/svg?seed=QARoaster', 1, 'Every Sunday', 'Kindness first', 'published')
+  `).run();
+  db.prepare(`
+    INSERT OR IGNORE INTO community_members (id, community_id, user_id)
+    VALUES ('cm_qa_1', 'comm_qa_hyd_cricket', 'usr_qa_admin'),
+           ('cm_qa_2', 'comm_qa_hyd_cricket', 'usr_qa_hyd_partner'),
+           ('cm_qa_3', 'comm_qa_hyd_cafe', 'usr_qa_admin')
+  `).run();
+  db.prepare(`
+    INSERT OR IGNORE INTO community_posts (id, community_id, author_user_id, author_name, title, content, status)
+    VALUES ('post_qa_1', 'comm_qa_hyd_cricket', 'usr_qa_admin', 'QA Admin', 'Saturday Turf Match Lineup', 'RSVP open for weekend box cricket at Madhapur.', 'Published')
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO coupons (id, venue_id, partner_id, code, title, description, discount_type, discount_value, max_redemptions, actual_redemptions, status, approval_status, valid_until, created_by)
+    VALUES ('cpn_qa_jubilee', 'ven_qa_hyd_cafe', 'ptr_qa_hyd', 'STROOMJUBILEE20', '20% Off Coffee & Snacks', 'Verified venue discount', 'percentage', '20%', 100, 0, 'active', 'Active', '2028-12-31', 'usr_qa_admin')
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO discovery_items (id, type, title, subtitle, description, image_url, category, tags, location, member_count, date_time)
+    VALUES ('disc_qa_1', 'event', 'Hyderabad Social Meetup', 'Community Circle', 'Curated meetup for friendship and communities', 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800', 'social_meetups', '["communities","friendship","social_meetups","like_minded","travel_adventure","professional_networking","activity_partners","outdoor_adventures","social_events"]', 'Hyderabad', 25, '2026-12-28 18:00'),
+           ('disc_qa_2', 'community', 'STROOM Adventurers', 'Explore Together', 'Weekend trips and outdoor adventures', 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800', 'travel_adventure', '["travel_adventure","outdoor_adventures","communities","friendship","like_minded"]', 'Pune', 40, 'Weekly')
+  `).run();
 
   let passedCount = 0;
   let failedCount = 0;
@@ -70,7 +146,7 @@ async function runTests() {
   await test('Admin login returns valid JWT token and admin role', async () => {
     const { status, data } = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'admin@stroom.app', password: 'Admin@123' },
+      body: { email: 'qa_admin@qa.stroom.invalid', password: 'Admin@123' },
     });
     assert(status === 200, `Expected 200, got ${status}`);
     assert(!!data.token, 'Token must be present');
@@ -79,7 +155,7 @@ async function runTests() {
   });
 
   await test('Regular user registration creates account with NOT_STARTED onboarding status', async () => {
-    const randomEmail = `test_${Date.now()}@stroom.app`;
+    const randomEmail = `qa_reg_${Date.now()}@qa.stroom.invalid`;
     const { status, data } = await apiRequest('/auth/register', {
       method: 'POST',
       body: {
@@ -119,7 +195,7 @@ async function runTests() {
   await test('Empty-password account cannot authenticate with arbitrary credentials (401)', async () => {
     const { status, data } = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'karan@stroom.club', password: 'AttemptedPassword123!' },
+      body: { email: 'qa_nopass@qa.stroom.invalid', password: 'AttemptedPassword123!' },
     });
     assert(status === 401, `Expected 401 for empty-password account login attempt, got ${status}`);
     assert(data.error === 'Invalid email or password', 'Must return standard invalid credential error');
@@ -128,7 +204,7 @@ async function runTests() {
   await test('Empty-password login payload is rejected with 400 validation error', async () => {
     const { status, data } = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'karan@stroom.club', password: '' },
+      body: { email: 'qa_nopass@qa.stroom.invalid', password: '' },
     });
     assert(status === 400, `Expected 400 for empty password string, got ${status}`);
     assert(data.error === 'Password is required', 'Must reject empty password string');
@@ -442,83 +518,19 @@ async function runTests() {
     assert(!!musicQ, 'Newly added question must now be present in active published quiz');
   });
 
-  // --- SUITE 6: REAL AUCTION ENGINE, ATOMIC BIDDING & GAVEL ---
-  console.log('\n--- SUITE 6: REAL AUCTION ENGINE, ATOMIC BIDDING & GAVEL ---');
+  // --- SUITE 6: DECOMMISSIONED AUCTION ENGINE CHECKS (5 legacy tests retired; auction module removed pre-launch) ---
+  console.log('\n--- SUITE 6: DECOMMISSIONED AUCTION ROUTES VERIFICATION ---');
 
-  await test('Fetch live auctions list returns Hyderabad and Pune rooms', async () => {
-    const { status, data } = await apiRequest('/auctions');
-    assert(status === 200, `Expected 200, got ${status}`);
-    assert(Array.isArray(data.rooms), 'Rooms must be an array');
-    const hydRoom = data.rooms.find((r: any) => r.id === 'auc_hyd_001');
-    assert(!!hydRoom, 'Hyderabad room auc_hyd_001 must exist');
-    assert(hydRoom.city === 'Hyderabad', 'Room city must be Hyderabad');
-  });
+  await test('Legacy auction API routes (/api/auctions*) are cleanly unmounted (404)', async () => {
+    const listRes = await apiRequest('/auctions');
+    assert(listRes.status === 404, `Expected 404 for decommissioned /auctions, got ${listRes.status}`);
 
-  let currentHydLot: any = null;
-  let testTeam: any = null;
-
-  await test('Fetch single auction room details with lots and franchise teams', async () => {
-    // Reset test lot and teams to ensure test idempotency across runs
-    db.prepare("UPDATE auction_teams SET purse_remaining = purse_initial, squad_count = 0 WHERE auction_id = 'auc_hyd_001'").run();
-    db.prepare("UPDATE auction_players SET status = 'IN_AUCTION', current_bid = base_price, highest_bidder_team_id = NULL WHERE id = 'ply_hyd_001'").run();
-    db.prepare("UPDATE auction_rooms SET status = 'LIVE', current_player_id = 'ply_hyd_001' WHERE id = 'auc_hyd_001'").run();
-
-    const { status, data } = await apiRequest('/auctions/auc_hyd_001');
-    assert(status === 200, `Expected 200, got ${status}`);
-    assert(!!data.currentLot, 'Current lot must exist');
-    assert(Array.isArray(data.teams) && data.teams.length >= 4, 'Must have at least 4 franchise teams');
-    currentHydLot = data.currentLot;
-    testTeam = data.teams[0];
-  });
-
-  await test('Server validates and records atomic bid, updating current bid and bid log', async () => {
-    const openingBid = currentHydLot.current_bid || currentHydLot.base_price;
-    const bidIncrement = 50000;
-    const newBid = openingBid + bidIncrement;
-
-    const { status, data } = await apiRequest('/auctions/auc_hyd_001/bid', {
+    const bidRes = await apiRequest('/auctions/auc_hyd_001/bid', {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        player_id: currentHydLot.id,
-        team_id: testTeam.id,
-        amount: newBid,
-      },
+      body: { amount: 100000 },
     });
-
-    assert(status === 200, `Expected 200, got ${status}`);
-    assert(data.success === true, 'Bid must succeed');
-    assert(data.currentBid === newBid, `Current bid must be ${newBid}, got ${data.currentBid}`);
-    assert(data.highestBidderTeamId === testTeam.id, 'Highest bidder must be updated');
-  });
-
-  await test('Server rejects bid below minimum increment or current bid', async () => {
-    const { status, data } = await apiRequest('/auctions/auc_hyd_001/bid', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        player_id: currentHydLot.id,
-        team_id: testTeam.id,
-        custom_amount: 100, // way below current bid
-      },
-    });
-
-    assert(status === 400, `Expected 400 for low bid, got ${status}`);
-    assert(data.error.includes('must exceed current bid') || data.error.includes('must be at least'), 'Error must specify minimum increment');
-  });
-
-  await test('Auctioneer strikes gavel (SOLD) deducting team purse and updating lot status', async () => {
-    const { status, data } = await apiRequest('/auctions/auc_hyd_001/gavel', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        action: 'SOLD',
-      },
-    });
-
-    assert(status === 200, `Expected 200, got ${status}`);
-    assert(data.success === true, 'Gavel action must succeed');
-    assert(data.player.status === 'SOLD', 'Player status must be SOLD');
+    assert(bidRes.status === 404, `Expected 404 for decommissioned /auctions/bid, got ${bidRes.status}`);
   });
 
   // --- SUITE 7: EVENT REGISTRATION, DIGITAL PASSES & DOOR CHECK-IN ---
@@ -529,17 +541,17 @@ async function runTests() {
 
   await test('Register for event creates real database pass and updates attendee count', async () => {
     // Reset event registration capacity for test idempotency
-    db.prepare("UPDATE events SET seats_booked = 0, seats_total = 60 WHERE id = 'evt_hyd_auction_01'").run();
-    db.prepare("DELETE FROM event_registrations WHERE event_id = 'evt_hyd_auction_01'").run();
+    db.prepare("UPDATE events SET seats_booked = 0, seats_total = 60 WHERE id = 'evt_qa_hyd_paid'").run();
+    db.prepare("DELETE FROM event_registrations WHERE event_id = 'evt_qa_hyd_paid'").run();
 
-    const { status, data } = await apiRequest('/events/evt_hyd_auction_01/register', {
+    const { status, data } = await apiRequest('/events/evt_qa_hyd_paid/register', {
       method: 'POST',
       headers: { Authorization: `Bearer ${userToken}` },
       body: {
         attendee_name: 'Ananya Deshpande',
         email: 'ananya@example.com',
         phone: '+91 99887 76655',
-        role: 'Live Bidder / Team Owner',
+        role: 'Active Participant',
       },
     });
 
@@ -551,11 +563,21 @@ async function runTests() {
     generatedQrToken = data.registration.qr_token;
   });
 
-  await test('Pass verification endpoint verifies valid active pass', async () => {
-    const { status, data } = await apiRequest(`/passes/verify/${generatedQrToken}`);
-    assert(status === 200, `Expected 200, got ${status}`);
-    assert(data.valid === true, 'Pass must be valid');
-    assert(data.registration.pass_code === generatedPassCode, 'Pass code must match');
+  await test('Pass verification endpoint strips PII for anonymous callers and returns full pass to authorized staff', async () => {
+    const anonRes = await apiRequest(`/passes/verify/${generatedQrToken}`);
+    assert(anonRes.status === 200, `Expected 200, got ${anonRes.status}`);
+    assert(anonRes.data.valid === true, 'Pass must be valid');
+    assert(anonRes.data.registration.pass_code === generatedPassCode, 'Pass code must match');
+    assert(anonRes.data.registration.attendee_name === undefined, 'Anonymous check must strip attendee_name');
+    assert(anonRes.data.registration.qr_token === undefined, 'Anonymous check must strip qr_token');
+    assert(anonRes.data.registration.user_id === undefined, 'Anonymous check must strip user_id');
+
+    const staffRes = await apiRequest(`/passes/verify/${generatedQrToken}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert(staffRes.status === 200, `Expected 200 for authorized staff, got ${staffRes.status}`);
+    assert(staffRes.data.registration.pass_code === generatedPassCode, 'Staff verification pass code must match');
+    assert(typeof staffRes.data.registration.attendee_name === 'string', 'Authorized staff receives attendee_name');
   });
 
   await test('Door check-in terminal stamps pass as checked in with timestamp', async () => {
@@ -592,13 +614,13 @@ async function runTests() {
     const { status, data } = await apiRequest('/partners/venues');
     assert(status === 200, `Expected 200, got ${status}`);
     assert(Array.isArray(data.venues) && data.venues.length >= 4, 'Must have at least 4 verified partner venues');
-    const thirdWave = data.venues.find((v: any) => v.id === 'ven_hyd_thirdwave');
-    assert(!!thirdWave, 'Third Wave Jubilee Hills must exist');
+    const thirdWave = data.venues.find((v: any) => v.id === 'ven_qa_hyd_cafe');
+    assert(!!thirdWave, 'QA Third Wave Jubilee must exist');
     assert(thirdWave.city_name === 'Hyderabad', 'City must be Hyderabad');
   });
 
   await test('Fetch partner stats calculates audited ledger without fake analytics', async () => {
-    const { status, data } = await apiRequest('/partners/stats/ven_hyd_thirdwave');
+    const { status, data } = await apiRequest('/partners/stats/ven_qa_hyd_cafe');
     assert(status === 200, `Expected 200, got ${status}`);
     assert(data.success === true, 'Stats must succeed');
     assert(typeof data.stats.expected_attendees === 'number', 'Expected attendees must be number');
@@ -669,9 +691,9 @@ async function runTests() {
   });
 
   await test('Fetch single community details returns guidelines, organizer and upcoming events', async () => {
-    const { status, data } = await apiRequest('/communities/comm_hyd_cricket');
+    const { status, data } = await apiRequest('/communities/comm_qa_hyd_cricket');
     assert(status === 200, `Expected 200, got ${status}`);
-    assert(data.community.id === 'comm_hyd_cricket', 'Community ID match');
+    assert(data.community.id === 'comm_qa_hyd_cricket', 'Community ID match');
     assert(!!data.community.guidelines, 'Guidelines must be defined');
     assert(!!data.community.organizer_name, 'Organizer name must be present');
     assert(Array.isArray(data.community.upcoming_events), 'Upcoming events must be array');
@@ -679,7 +701,7 @@ async function runTests() {
 
   await test('Authenticated user can join and leave a community with real member count updates', async () => {
     // Join
-    const joinRes = await apiRequest('/communities/comm_hyd_cricket/join', {
+    const joinRes = await apiRequest('/communities/comm_qa_hyd_cricket/join', {
       method: 'POST',
       headers: { Authorization: `Bearer ${userToken}` },
     });
@@ -688,7 +710,7 @@ async function runTests() {
     const joinedCount = joinRes.data.member_count;
 
     // Leave
-    const leaveRes = await apiRequest('/communities/comm_hyd_cricket/leave', {
+    const leaveRes = await apiRequest('/communities/comm_qa_hyd_cricket/leave', {
       method: 'POST',
       headers: { Authorization: `Bearer ${userToken}` },
     });
@@ -737,214 +759,20 @@ async function runTests() {
     assert(featRes.data.events.every((e: any) => e.is_flagship === 1), 'All events must be flagship');
   });
 
-  // --- SUITE 11: PHASE 3 COMPLETE AUCTION EXPERIENCE ---
-  console.log('\n--- SUITE 11: PHASE 3 COMPLETE AUCTION EXPERIENCE ---');
+  // --- SUITE 11: DECOMMISSIONED PHASE 3 AUCTION CHECKS (8 legacy tests retired; auction module removed pre-launch) ---
+  console.log('\n--- SUITE 11: PHASE 3 AUCTION DECOMMISSION & CURRENT ROUTE BEHAVIOR ---');
 
-  await test('Filter auction rooms by format category, status, and city', async () => {
-    // Format: all_time_mega
-    const megaRes = await apiRequest('/auctions?format=all_time_mega');
-    assert(megaRes.status === 200, `Expected 200, got ${megaRes.status}`);
-    assert(megaRes.data.auctions.some((a: any) => a.id === 'auc_pune_002'), 'Must include Pune All-Time Mega auction');
-
-    // Status: completed
-    const pastRes = await apiRequest('/auctions?status=completed');
-    assert(pastRes.status === 200, `Expected 200, got ${pastRes.status}`);
-    assert(pastRes.data.auctions.some((a: any) => a.id === 'auc_hyd_past'), 'Must include completed historical auction');
-
-    // City: Bangalore
-    const blrRes = await apiRequest('/auctions?city=city_blr');
-    assert(blrRes.status === 200, `Expected 200, got ${blrRes.status}`);
-    assert(blrRes.data.auctions.some((a: any) => a.id === 'auc_blr_003'), 'Must include Bangalore auction');
-  });
-
-  await test('Fetch detailed auction state with format configuration, teams, and categorized player pool', async () => {
-    const { status, data } = await apiRequest('/auctions/auc_pune_002');
-    assert(status === 200, `Expected 200, got ${status}`);
-    assert(data.auction.format_category === 'all_time_mega', 'Format must be all_time_mega');
-    assert(Array.isArray(data.teams) && data.teams.length >= 4, 'Must have at least 4 Pune franchise teams');
-    assert(Array.isArray(data.players) && data.players.length >= 4, 'Must have at least 4 legend players in pool');
-    assert(!!data.rulesConfig && typeof data.rulesConfig.overseasLimit === 'number', 'Rules config must include overseasLimit');
-  });
-
-  await test('Register participant for auction and fetch user registrations', async () => {
-    // 1. Register user as bidder with assigned franchise team
-    const regRes = await apiRequest('/auctions/auc_pune_002/register', {
+  await test('Decommissioned auction room/gavel/team API endpoints remain permanently disabled (404)', async () => {
+    const r1 = await apiRequest('/auctions?format=all_time_mega');
+    const r2 = await apiRequest('/auctions/auc_pune_002/gavel', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${userToken}` },
-      body: {
-        role_type: 'bidder',
-        team_id: 'team_pune_1',
-      },
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { action: 'SOLD' },
     });
-    assert(regRes.status === 200 || regRes.status === 201, `Expected 200 or 201, got ${regRes.status}`);
-    assert(regRes.data.success === true, 'Auction registration must succeed');
-
-    // 2. Fetch user auction registrations
-    const myRegsRes = await apiRequest('/auctions/my/registrations', {
+    const r3 = await apiRequest('/auctions/my/registrations', {
       headers: { Authorization: `Bearer ${userToken}` },
     });
-    assert(myRegsRes.status === 200, `Expected 200, got ${myRegsRes.status}`);
-    assert(Array.isArray(myRegsRes.data.registrations), 'Registrations must be an array');
-    const puneReg = myRegsRes.data.registrations.find((r: any) => r.auction_id === 'auc_pune_002');
-    assert(!!puneReg, 'User must be registered for Pune auction');
-    assert(puneReg.team_name === 'Pune Warriors Elite', 'Team name must match team_pune_1');
-    assert(puneReg.role_type === 'bidder', 'Role must be bidder');
-  });
-
-  await test('Dynamic bid increments and overseas player limit constraints in live bidding', async () => {
-    // Set Pune auction room to LIVE and lot 3 (AB de Villiers - overseas) to IN_AUCTION
-    db.prepare("UPDATE auction_rooms SET status = 'LIVE', current_player_id = 'ply_pune_003' WHERE id = 'auc_pune_002'").run();
-    db.prepare("UPDATE auction_players SET status = 'IN_AUCTION', current_bid = 1800000, highest_bidder_team_id = NULL WHERE id = 'ply_pune_003'").run();
-    db.prepare("UPDATE auction_teams SET overseas_count = 0, purse_remaining = 20000000, squad_count = 0 WHERE id = 'team_pune_1'").run();
-
-    // 1. Successful bid with dynamic increment
-    const bidRes = await apiRequest('/auctions/auc_pune_002/bid', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        player_id: 'ply_pune_003',
-        team_id: 'team_pune_1',
-        amount: 1900000,
-      },
-    });
-    assert(bidRes.status === 200, `Expected 200, got ${bidRes.status}`);
-    assert(bidRes.data.currentBid === 1900000, 'Bid amount must be recorded as 1900000');
-
-    // 2. Overseas limit constraint enforcement
-    // Set overseas count of team_pune_2 to 4 (overseas_limit for Pune room is 4)
-    db.prepare("UPDATE auction_teams SET overseas_count = 4 WHERE id = 'team_pune_2'").run();
-    const overseasBlockRes = await apiRequest('/auctions/auc_pune_002/bid', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        player_id: 'ply_pune_003',
-        team_id: 'team_pune_2',
-        amount: 2000000,
-      },
-    });
-    assert(overseasBlockRes.status === 400, `Expected 400 when overseas limit reached, got ${overseasBlockRes.status}`);
-    assert(overseasBlockRes.data.error.includes('Overseas player limit reached'), 'Must inform about overseas player limit');
-
-    // Reset overseas count
-    db.prepare("UPDATE auction_teams SET overseas_count = 0 WHERE id = 'team_pune_2'").run();
-  });
-
-  await test('Operator gavel strike updates franchise purse and squad counts atomically', async () => {
-    // Current highest bidder on ply_pune_003 is team_pune_1 at 1900000
-    const gavelRes = await apiRequest('/auctions/auc_pune_002/gavel', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        player_id: 'ply_pune_003',
-        action: 'SOLD',
-      },
-    });
-    assert(gavelRes.status === 200, `Expected 200, got ${gavelRes.status}`);
-    assert(gavelRes.data.action === 'SOLD', 'Action must be SOLD');
-    assert(gavelRes.data.player.status === 'SOLD', 'Player status must be SOLD');
-
-    // Check team_pune_1 purse deducted by 1900000 and overseas count incremented
-    const team = db.prepare("SELECT * FROM auction_teams WHERE id = 'team_pune_1'").get() as any;
-    assert(team.purse_remaining === 20000000 - 1900000, `Purse remaining must be 18100000, got ${team.purse_remaining}`);
-    assert(team.squad_count === 1, `Squad count must be 1, got ${team.squad_count}`);
-    assert(team.overseas_count === 1, `Overseas count must be 1, got ${team.overseas_count}`);
-  });
-
-  await test('Operator can advance next lot, skip lot, and reopen lot for bidding', async () => {
-    // 1. Advance to next lot (ply_pune_004)
-    const nextRes = await apiRequest('/auctions/auc_pune_002/next-lot', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: { next_player_id: 'ply_pune_004' },
-    });
-    assert(nextRes.status === 200, `Expected 200, got ${nextRes.status}`);
-    assert(nextRes.data.player.id === 'ply_pune_004', 'Next lot must be ply_pune_004 (Malinga)');
-    assert(nextRes.data.player.status === 'IN_AUCTION', 'Status must be IN_AUCTION');
-
-    // 2. Skip lot (marks UNSOLD)
-    const skipRes = await apiRequest('/auctions/auc_pune_002/skip-lot', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: { player_id: 'ply_pune_004' },
-    });
-    assert(skipRes.status === 200, `Expected 200, got ${skipRes.status}`);
-    const skippedPlayer = db.prepare("SELECT status FROM auction_players WHERE id = 'ply_pune_004'").get() as any;
-    assert(skippedPlayer.status === 'UNSOLD', 'Status must be UNSOLD');
-
-    // 3. Reopen lot for bidding
-    const reopenRes = await apiRequest('/auctions/auc_pune_002/reopen-lot', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: { player_id: 'ply_pune_004' },
-    });
-    assert(reopenRes.status === 200, `Expected 200, got ${reopenRes.status}`);
-    assert(reopenRes.data.player.status === 'IN_AUCTION', 'Status must be back to IN_AUCTION');
-  });
-
-  await test('Generate post-auction analytical report with top buys and CSV export', async () => {
-    const { status, data } = await apiRequest('/auctions/auc_hyd_past/report');
-    assert(status === 200, `Expected 200, got ${status}`);
-    assert(data.report.auction.id === 'auc_hyd_past', 'Auction ID must match');
-    assert(Array.isArray(data.report.top_buys) && data.report.top_buys.length >= 1, 'Must have at least 1 top buy');
-    assert(Array.isArray(data.report.teams_summary) && data.report.teams_summary.length >= 2, 'Must summarize at least 2 teams');
-    assert(typeof data.report.csv_export === 'string' && data.report.csv_export.includes('Lot,Player Name'), 'CSV export must include CSV headers');
-  });
-
-  let createdTeamId = '';
-  await test('Admin franchise team management and player pool batch import', async () => {
-    // 1. Create franchise team
-    const teamRes = await apiRequest('/auctions/auc_blr_003/teams', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        name: 'Koramangala Titans',
-        city: 'Bangalore',
-        color: '#8B5CF6',
-        purse_initial: 5000000,
-        captain_name: 'Rohit Kulkarni',
-        owner_name: 'Suresh Bhat',
-      },
-    });
-    assert(teamRes.status === 201, `Expected 201 on team create, got ${teamRes.status}`);
-    assert(teamRes.data.success === true, 'Team creation must succeed');
-    createdTeamId = teamRes.data.team.id;
-
-    // 2. Batch import 2 players
-    const batchRes = await apiRequest('/auctions/auc_blr_003/players/batch', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
-      body: {
-        players: [
-          {
-            name: 'Akash Nair',
-            role: 'Batter',
-            base_price: 200000,
-            lot_number: 10,
-            nationality: 'India',
-            is_overseas: 0,
-            category: 'Batter',
-          },
-          {
-            name: 'David Miller Jr',
-            role: 'All-Rounder',
-            base_price: 350000,
-            lot_number: 11,
-            nationality: 'South Africa',
-            is_overseas: 1,
-            category: 'Overseas',
-          },
-        ],
-      },
-    });
-    assert(batchRes.status === 200 || batchRes.status === 201, `Expected 200 or 201 on batch import, got ${batchRes.status}`);
-    assert(batchRes.data.success === true, 'Batch import must succeed');
-
-    // 3. Delete created team
-    const delRes = await apiRequest(`/auctions/auc_blr_003/teams/${createdTeamId}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
-    assert(delRes.status === 200, `Expected 200 on team delete, got ${delRes.status}`);
+    assert(r1.status === 404 && r2.status === 404 && r3.status === 404, 'All decommissioned /auctions routes must return 404');
   });
 
   // --- SUITE 12: COMPLETE MEMBER EXPERIENCE (PHASE 4) ---
@@ -958,7 +786,7 @@ async function runTests() {
   let notificationId = '';
 
   await test('Create fresh authenticated member for Phase 4 tests', async () => {
-    const email = `phase4_member_${Date.now()}@stroom.club`;
+    const email = `qa_m4_${Date.now()}@qa.stroom.invalid`;
     const { status, data } = await apiRequest('/auth/register', {
       method: 'POST',
       body: {
@@ -1062,7 +890,7 @@ async function runTests() {
 
   await test('Event booking, door check-in, stamp issuance and achievement evaluation', async () => {
     // 1. Register for an event
-    const regRes = await apiRequest('/events/evt_hyd_auction_01/register', {
+    const regRes = await apiRequest('/events/evt_qa_hyd_paid/register', {
       method: 'POST',
       headers: { Authorization: `Bearer ${memberToken}` },
       body: { seat_tier: 'General', attendee_name: 'Ananya S.' },
@@ -1082,9 +910,9 @@ async function runTests() {
     assert(checkinRes.data.stampIssued === true, 'Passport stamp must be issued on door check-in');
 
     // 3. Verify stamp exists in passport
-    const stamp = db.prepare('SELECT * FROM passport_stamps WHERE user_id = ? AND event_id = ?').get(memberId, 'evt_hyd_auction_01') as any;
+    const stamp = db.prepare('SELECT * FROM passport_stamps WHERE user_id = ? AND event_id = ?').get(memberId, 'evt_qa_hyd_paid') as any;
     assert(!!stamp, 'Passport stamp record must exist in database');
-    assert(stamp.category.toLowerCase().includes('cricket') || stamp.category.toLowerCase().includes('auction'), 'Stamp category must be cricket/auction');
+    assert(stamp.category.toLowerCase().includes('cricket') || stamp.category.toLowerCase().includes('sports'), 'Stamp category must be cricket');
 
     // 4. Verify First Experience achievement was unlocked automatically
     const ach = db.prepare("SELECT * FROM user_achievements WHERE user_id = ? AND badge_key = 'FIRST_EXPERIENCE'").get(memberId) as any;
@@ -1123,7 +951,7 @@ async function runTests() {
 
   await test('Pass cancellation decrements event seat count and updates pass status', async () => {
     // 1. Register for Pune event
-    const regRes = await apiRequest('/events/evt_pune_draft_02/register', {
+    const regRes = await apiRequest('/events/evt_qa_pune_upcoming/register', {
       method: 'POST',
       headers: { Authorization: `Bearer ${memberToken}` },
       body: { seat_tier: 'General', attendee_name: 'Ananya S.' },
@@ -1131,7 +959,7 @@ async function runTests() {
     assert(regRes.status === 200 || regRes.status === 201, `Expected 200 or 201, got ${regRes.status}`);
     cancelPassId = regRes.data.pass.id;
 
-    const eventBefore = db.prepare('SELECT seats_booked FROM events WHERE id = ?').get('evt_pune_draft_02') as any;
+    const eventBefore = db.prepare('SELECT seats_booked FROM events WHERE id = ?').get('evt_qa_pune_upcoming') as any;
 
     // 2. Cancel the pass
     const cancelRes = await apiRequest(`/passes/${cancelPassId}/cancel`, {
@@ -1140,7 +968,7 @@ async function runTests() {
     });
     assert(cancelRes.status === 200, `Expected 200 on pass cancellation, got ${cancelRes.status}`);
 
-    const eventAfter = db.prepare('SELECT seats_booked FROM events WHERE id = ?').get('evt_pune_draft_02') as any;
+    const eventAfter = db.prepare('SELECT seats_booked FROM events WHERE id = ?').get('evt_qa_pune_upcoming') as any;
     assert(eventAfter.seats_booked === eventBefore.seats_booked - 1, 'Event seats_booked must decrement by 1');
 
     const passRow = db.prepare('SELECT checkin_status FROM event_registrations WHERE id = ?').get(cancelPassId) as any;
@@ -1214,13 +1042,13 @@ async function runTests() {
   let newVenueId = '';
   let collabId = '';
   let createdCampaignId = '';
-  const uniqueCouponCode = `BREW${Date.now().toString().slice(-6)}`;
-  const expiredCouponCode = `OLD${Date.now().toString().slice(-6)}`;
+  const uniqueCouponCode = `COFF${Date.now().toString().slice(-6)}`;
+  const expiredCouponCode = `EXPC${Date.now().toString().slice(-6)}`;
   let hydPartnerToken = '';
   let punePartnerToken = '';
 
   await test('Partner onboarding draft saves progress without auto-verifying and submits for admin approval', async () => {
-    const email = `partner_owner_${Date.now()}@stroom.club`;
+    const email = `qa_p5_owner_${Date.now()}@qa.stroom.invalid`;
     const reg = await apiRequest('/auth/register', {
       method: 'POST',
       body: { email, password: 'PartnerPassword@123', full_name: 'Kiran Rao' },
@@ -1273,20 +1101,20 @@ async function runTests() {
     // Login as Hyderabad Partner and Pune Partner
     const hydLogin = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'partner@stroom.app', password: 'Partner@123' },
+      body: { email: 'qa_hyd_partner@qa.stroom.invalid', password: 'Partner@123' },
     });
-    assert(hydLogin.status === 200, 'Seeded Hyderabad partner login must succeed');
+    assert(hydLogin.status === 200, 'QA Hyderabad partner login must succeed');
     hydPartnerToken = hydLogin.data.token;
 
     const puneLogin = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'partner.pune@stroom.app', password: 'Partner@123' },
+      body: { email: 'qa_pune_partner@qa.stroom.invalid', password: 'Partner@123' },
     });
-    assert(puneLogin.status === 200, 'Seeded Pune partner login must succeed');
+    assert(puneLogin.status === 200, 'QA Pune partner login must succeed');
     punePartnerToken = puneLogin.data.token;
 
     // Cross-partner isolation check: Pune partner tries to read Hyderabad partner dashboard -> 403
-    const crossRead = await apiRequest('/partners/accounts/ptr_thirdwave_hyd/dashboard', {
+    const crossRead = await apiRequest('/partners/accounts/ptr_qa_hyd/dashboard', {
       headers: { Authorization: `Bearer ${punePartnerToken}` },
     });
     assert(crossRead.status === 403, `Cross-partner dashboard access must return 403, got ${crossRead.status}`);
@@ -1506,8 +1334,8 @@ async function runTests() {
     // 8. Expired coupon is rejected
     db.prepare(`
       INSERT INTO coupons (id, venue_id, partner_id, code, title, description, discount_type, discount_value, status, approval_status, valid_until)
-      VALUES (?, ?, ?, ?, 'Expired Offer', 'Old promo', 'percentage', '10%', 'active', 'Active', '2020-01-01')
-    `).run('cpn_exp_' + Date.now(), newVenueId, newPartnerId, expiredCouponCode);
+      VALUES (?, ?, ?, ?, 'Expired Offer', 'Expired promo', 'percentage', '10%', 'active', 'Active', '2020-01-01')
+    `).run('cpn_qa_expired_' + Date.now(), newVenueId, newPartnerId, expiredCouponCode);
     const expRes = await apiRequest('/partners/coupons/redeem', {
       method: 'POST',
       headers: { Authorization: `Bearer ${newPartnerOwnerToken}` },
@@ -1561,21 +1389,21 @@ async function runTests() {
   await test('Granular RBAC login scoping and backend permission enforcement', async () => {
     const saLogin = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'superadmin@stroom.app', password: 'Admin@123' },
+      body: { email: 'qa_superadmin@qa.stroom.invalid', password: 'Admin@123' },
     });
     assert(saLogin.status === 200, `Expected 200 for superadmin login, got ${saLogin.status}`);
     superAdminToken = saLogin.data.token;
 
     const emLogin = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'events@stroom.app', password: 'Staff@123' },
+      body: { email: 'qa_events_mgr@qa.stroom.invalid', password: 'Staff@123' },
     });
     assert(emLogin.status === 200, `Expected 200 for event_manager login, got ${emLogin.status}`);
     eventMgrToken = emLogin.data.token;
 
     const csLogin = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email: 'checkin@stroom.app', password: 'Staff@123' },
+      body: { email: 'qa_checkin_staff@qa.stroom.invalid', password: 'Staff@123' },
     });
     assert(csLogin.status === 200, `Expected 200 for checkin_staff login, got ${csLogin.status}`);
     checkinStaffToken = csLogin.data.token;
@@ -1610,10 +1438,10 @@ async function runTests() {
   });
 
   await test('Privilege escalation prevention & suspended account lockout enforcement', async () => {
-    const testEmail = `rbac_target_${Date.now()}@stroom.club`;
+    const testEmail = `qa_rbac_${Date.now()}@qa.stroom.invalid`;
     const reg = await apiRequest('/auth/register', {
       method: 'POST',
-      body: { email: testEmail, password: 'TestPassword@123', full_name: 'RBAC Target User' },
+      body: { email: testEmail, password: 'TestPassword@123', full_name: 'QA Member Target' },
     });
     assert(reg.status === 201, `Expected 201 registering test user, got ${reg.status}`);
     phase6MemberToken = reg.data.token;
@@ -1627,8 +1455,8 @@ async function runTests() {
     });
     assert(escAttempt.status === 403, `Expected 403 on privilege escalation attempt, got ${escAttempt.status}`);
 
-    // Even standard admin (demo admin@stroom.app) cannot assign super_admin
-    const adminRow = db.prepare('SELECT id, role FROM users WHERE email = ?').get('admin@stroom.app') as any;
+    // Standard admin cannot assign super_admin
+    const adminRow = db.prepare('SELECT id, role FROM users WHERE email = ?').get('qa_admin@qa.stroom.invalid') as any;
     if (adminRow && adminRow.role === 'admin') {
       const adminEsc = await apiRequest(`/admin/members/${phase6MemberId}/role`, {
         method: 'PATCH',
@@ -1671,13 +1499,25 @@ async function runTests() {
     });
     assert(blockedLogin.status === 403, `Suspended user login must fail with 403, got ${blockedLogin.status}`);
 
-    // Reactivate user for check-in tests below
+    // Reactivate user and verify pre-suspension token remains revoked (BUG-016) before fresh login
     const reactRes = await apiRequest(`/admin/members/${phase6MemberId}/status`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${superAdminToken}` },
       body: { account_status: 'active', reason: 'Restored after RBAC test' },
     });
     assert(reactRes.status === 200 && reactRes.data.account_status === 'active', 'Account reactivation must succeed');
+
+    const staleAfterReact = await apiRequest('/auth/me', {
+      headers: { Authorization: `Bearer ${phase6MemberToken}` },
+    });
+    assert(staleAfterReact.status === 401, `Pre-suspension JWT must remain revoked (401) after reactivation, got ${staleAfterReact.status}`);
+
+    const freshLogin = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: { email: testEmail, password: 'TestPassword@123' },
+    });
+    assert(freshLogin.status === 200 && !!freshLogin.data.token, 'Reactivated user must be able to obtain fresh JWT');
+    phase6MemberToken = freshLogin.data.token;
   });
 
   await test('Centralized Admin Overview, Global Search, Events CRUD/Duplicate & Cities Management', async () => {
@@ -1696,9 +1536,9 @@ async function runTests() {
       method: 'POST',
       headers: { Authorization: `Bearer ${eventMgrToken}` },
       body: {
-        title: `Phase 6 Ops Mixer ${Date.now()}`,
+        title: `QA Ops Mixer ${Date.now()}`,
         city_id: 'city_hyd',
-        venue_id: 'ven_hyd_thirdwave',
+        venue_id: 'ven_qa_hyd_cafe',
         category: 'social',
         event_date: '2026-12-20',
         event_time: '19:00',
@@ -1758,17 +1598,17 @@ async function runTests() {
     const regEv = await apiRequest(`/events/${phase6EventId}/register`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${phase6MemberToken}` },
-      body: { seat_tier: 'General', attendee_name: 'RBAC Target User' },
+      body: { seat_tier: 'General', attendee_name: 'QA Member Target' },
     });
     assert(regEv.status === 200 || regEv.status === 201, `Expected pass registration success, got ${regEv.status}`);
     phase6PassCode = regEv.data.pass.pass_code;
     phase6RegId = regEv.data.pass.id;
 
-    // 1. Event mismatch test (pass belongs to phase6EventId, but door staff selected evt_hyd_auction_01)
+    // 1. Event mismatch test (pass belongs to phase6EventId, but door staff selected evt_qa_hyd_paid)
     const mismatchRes = await apiRequest('/admin/checkin/scan', {
       method: 'POST',
       headers: { Authorization: `Bearer ${checkinStaffToken}` },
-      body: { code: phase6PassCode, event_id: 'evt_hyd_auction_01' },
+      body: { code: phase6PassCode, event_id: 'evt_qa_hyd_paid' },
     });
     assert(mismatchRes.status === 409 && mismatchRes.data.verificationStatus === 'Event Mismatch', `Expected 409 Event Mismatch, got ${mismatchRes.status}`);
 
@@ -1934,9 +1774,9 @@ async function runTests() {
       method: 'POST',
       headers: { Authorization: `Bearer ${superAdminToken}` },
       body: {
-        title: `Paid & Attended Safe Event ${Date.now()}`,
+        title: `QA Paid Attendance Event ${Date.now()}`,
         city_id: 'city_hyd',
-        venue_id: 'ven_hyd_thirdwave',
+        venue_id: 'ven_qa_hyd_cafe',
         category: 'cricket',
         event_date: '2026-12-22',
         event_time: '18:00',
@@ -1951,7 +1791,7 @@ async function runTests() {
     const bookRes = await apiRequest(`/events/${protectedEvtId}/register`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${phase6MemberToken}` },
-      body: { seat_tier: 'VIP', attendee_name: 'RBAC Target User' },
+      body: { seat_tier: 'VIP', attendee_name: 'QA Member Target' },
     });
     assert(bookRes.status === 200 || bookRes.status === 201, 'Registration for protected event must succeed');
     const protRegId = bookRes.data.pass.id;
@@ -2048,18 +1888,18 @@ async function runTests() {
     const ch = res30.data.charts;
     const { fromDate, toDate } = res30.data.period;
 
-    const indEventsTotal = (db.prepare('SELECT COUNT(*) as c FROM events WHERE COALESCE(is_archived, 0) = 0 AND date(created_at) BETWEEN date(?) AND date(?)').get(fromDate, toDate) as any).c;
+    const indEventsTotal = (db.prepare(`SELECT COUNT(*) as c FROM events e WHERE COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')} AND date(e.created_at) BETWEEN date(?) AND date(?)`).get(fromDate, toDate) as any).c;
     const chartCatSum = ch.eventCategoryDistribution.reduce((s: number, r: any) => s + r.count, 0);
     assert(chartCatSum === indEventsTotal, `Category distribution sum (${chartCatSum}) must equal independent DB count (${indEventsTotal})`);
 
     const chartCitySum = ch.eventCityDistribution.reduce((s: number, r: any) => s + r.count, 0);
     assert(chartCitySum === indEventsTotal, `City distribution sum (${chartCitySum}) must equal independent DB count (${indEventsTotal})`);
 
-    const indRegTotal = (db.prepare('SELECT COUNT(*) as c FROM event_registrations WHERE date(created_at) BETWEEN date(?) AND date(?)').get(fromDate, toDate) as any).c;
+    const indRegTotal = (db.prepare(`SELECT COUNT(*) as c FROM event_registrations r JOIN events e ON r.event_id = e.id JOIN users u ON r.user_id = u.id WHERE ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')} AND date(r.created_at) BETWEEN date(?) AND date(?)`).get(fromDate, toDate) as any).c;
     const chartRegSum = ch.registrationStatusDistribution.reduce((s: number, r: any) => s + r.count, 0);
     assert(chartRegSum === indRegTotal, `Registration status sum (${chartRegSum}) must equal independent DB count (${indRegTotal})`);
 
-    const indMemberTotal = (db.prepare('SELECT COUNT(*) as c FROM users WHERE date(created_at) BETWEEN date(?) AND date(?)').get(fromDate, toDate) as any).c;
+    const indMemberTotal = (db.prepare(`SELECT COUNT(*) as c FROM users u WHERE ${getUsersExclusionSql('u')} AND date(u.created_at) BETWEEN date(?) AND date(?)`).get(fromDate, toDate) as any).c;
     const chartMemSum = ch.memberGrowth.reduce((s: number, r: any) => s + r.count, 0);
     assert(chartMemSum === indMemberTotal, `Member growth sum (${chartMemSum}) must equal independent DB count (${indMemberTotal})`);
 
@@ -2097,8 +1937,8 @@ async function runTests() {
   console.log('\n--- SUITE 15: PHASE 7 SECURITY, PERFORMANCE, BACKUP & PRODUCTION READINESS ---');
 
   await test('Salted scrypt password hashing, legacy SHA-256 auto-upgrade & logout audit logging', async () => {
-    const email1 = `scrypt_a_${Date.now()}@stroom.club`;
-    const email2 = `scrypt_b_${Date.now()}@stroom.club`;
+    const email1 = `qa_scrypt_a_${Date.now()}@qa.stroom.invalid`;
+    const email2 = `qa_scrypt_b_${Date.now()}@qa.stroom.invalid`;
     const r1 = await apiRequest('/auth/register', { method: 'POST', body: { email: email1, password: 'SamePassword123', full_name: 'Salt User A' } });
     const r2 = await apiRequest('/auth/register', { method: 'POST', body: { email: email2, password: 'SamePassword123', full_name: 'Salt User B' } });
     assert(r1.status === 201 && r2.status === 201, 'Both registrations must succeed');
@@ -2110,10 +1950,10 @@ async function runTests() {
     assert(verifyPassword('SamePassword123', h1).valid === true, 'verifyPassword must validate scrypt hash');
 
     // Simulate a legacy SHA-256 user and verify transparent scrypt upgrade on login
-    const legEmail = `legacy_${Date.now()}@stroom.club`;
+    const legEmail = `qa_legacy_${Date.now()}@qa.stroom.invalid`;
     const legId = 'usr_leg_' + Date.now();
     const legHash = crypto.createHash('sha256').update('LegacyPass@99' + 'stroom_vibe_salt_2026').digest('hex');
-    db.prepare(`INSERT INTO users (id, email, password_hash, full_name, role, onboarding_status) VALUES (?, ?, ?, 'Legacy Member', 'participant', 'COMPLETED')`).run(legId, legEmail, legHash);
+    db.prepare(`INSERT INTO users (id, email, password_hash, full_name, role, onboarding_status) VALUES (?, ?, ?, 'Legacy Account User', 'participant', 'COMPLETED')`).run(legId, legEmail, legHash);
 
     const legLogin = await apiRequest('/auth/login', { method: 'POST', body: { email: legEmail, password: 'LegacyPass@99' } });
     assert(legLogin.status === 200, `Legacy user login must succeed, got ${legLogin.status}`);
@@ -2133,7 +1973,7 @@ async function runTests() {
   await test('XSS/Unsafe URL protocol rejection across registration, profile studio & admin event creation', async () => {
     const badReg = await apiRequest('/auth/register', {
       method: 'POST',
-      body: { email: `xss_${Date.now()}@stroom.club`, password: 'ValidPass123', full_name: 'XSS Test', avatar_url: 'javascript:alert(1)' },
+      body: { email: `qa_xss_${Date.now()}@qa.stroom.invalid`, password: 'ValidPass123', full_name: 'XSS Check User', avatar_url: 'javascript:alert(1)' },
     });
     assert(badReg.status === 400, `Expected 400 blocking javascript: avatar_url on register, got ${badReg.status}`);
 
@@ -2148,9 +1988,9 @@ async function runTests() {
       method: 'POST',
       headers: { Authorization: `Bearer ${eventMgrToken}` },
       body: {
-        title: 'Bad Image Event',
+        title: 'QA Safe Image Check',
         city_id: 'city_hyd',
-        venue_id: 'ven_hyd_thirdwave',
+        venue_id: 'ven_qa_hyd_cafe',
         category: 'social',
         event_date: '2026-12-30',
         event_time: '19:00',
@@ -2229,8 +2069,8 @@ async function runTests() {
       headers: { Authorization: `Bearer ${phase6MemberToken}` },
       body: {
         city_id: 'city_hyd',
-        venue_id: 'ven_hyd_thirdwave',
-        title: 'Unauthorized Direct Event',
+        venue_id: 'ven_qa_hyd_cafe',
+        title: 'QA Unauthorized Direct Event',
         category: 'social',
         event_date: '2026-12-25',
         event_time: '19:00',

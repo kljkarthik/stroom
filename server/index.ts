@@ -86,6 +86,17 @@ if (getActiveDriver() === 'sqlite') {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
       `);
+      // Check non-blocking catalog first so already-migrated DBs never acquire ACCESS EXCLUSIVE locks on `users`
+      const tvCol = await adapter.queryOne<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'token_version'`
+      );
+      if (!tvCol) {
+        await adapter.transaction(async (tx) => {
+          await tx.execute(`SET LOCAL lock_timeout = '3000ms'`);
+          await tx.execute(`ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0`);
+        });
+      }
       console.log('[DB] PostgreSQL schema verified successfully');
     } catch (err: any) {
       console.warn('[DB] PostgreSQL schema check warning:', err?.message || err);

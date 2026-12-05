@@ -3,6 +3,10 @@
 # Optional: If proxying API requests through Cloudflare Pages to Render, uncomment and replace with your Render backend URL:
 # /api/*  https://stroom-backend.onrender.com/api/:splat  200
 
+# Static crawler resources (never intercepted by SPA catch-all)
+/robots.txt   /robots.txt   200
+/sitemap.xml  /sitemap.xml  200
+
 # Cloudflare Pages SPA Client-Side Routing
 # Redirect all deep links to the single-page entry index.html with HTTP 200
 /*    /index.html   200

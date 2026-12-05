@@ -1,16 +1,56 @@
 import { Router, Response } from 'express';
 import crypto from 'crypto';
+import { z } from 'zod';
 import { getDatabaseAdapter } from '../db/adapter';
 import { requireAuth, requirePermission, AuthRequest, optionalAuth } from '../middleware/auth';
 import { Event, City, EventRegistration } from '../types';
 import { validateSafeMediaUrl, sendSafeServerError } from '../services/securityService';
+import { getEventsExclusionSql, isTestEvent } from '../services/productionSafetyFilter';
+import { createRateLimiter } from '../middleware/rateLimit';
+import { config } from '../config/env';
 
 const router = Router();
 
+const proposalRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: () => (config.isTest ? 200 : 10),
+  keyPrefix: 'event_proposal',
+  message: 'Too many event hosting submissions. Please wait a few minutes before trying again.',
+});
+
+const eventProposalSchema = z.object({
+  organizer_name: z.string().trim().min(2, 'Organizer name must be at least 2 characters.').max(120),
+  organizer_email: z.string().trim().email('Please provide a valid organizer email address.').max(180),
+  organizer_phone: z.string().trim().min(6, 'Please provide a valid organizer phone number.').max(30),
+  organization_name: z.string().trim().max(150).optional(),
+  title: z.string().trim().min(3, 'Event title must be at least 3 characters.').max(180),
+  category: z.string().trim().min(2, 'Category is required.').max(80),
+  short_description: z.string().trim().min(10, 'Short summary must be at least 10 characters.').max(400),
+  detailed_description: z.string().trim().min(15, 'Detailed description must be at least 15 characters.').max(4000),
+  format: z.string().trim().max(60).optional(),
+  city: z.string().trim().min(2, 'City is required.').max(80),
+  venue: z.string().trim().max(180).optional(),
+  proposed_date: z.string().trim().min(4, 'Proposed date is required.').max(40),
+  start_time: z.string().trim().min(2, 'Start time is required.').max(40),
+  end_time: z.string().trim().max(40).optional(),
+  expected_capacity: z.coerce.number().int().min(1, 'Expected capacity must be positive.').max(50000),
+  age_group: z.string().trim().max(60).optional(),
+  cover_image_url: z.string().trim().max(2048).optional(),
+  additional_images_json: z.union([z.string().max(4000), z.array(z.string().max(2048))]).optional(),
+  estimated_budget: z.string().trim().max(120).optional(),
+  ticketing_details: z.string().trim().max(300).optional(),
+  sponsorship_requirements: z.string().trim().max(400).optional(),
+  additional_notes: z.string().trim().max(2000).optional(),
+});
+
 // 0. POST Submit Event Proposal (Public / Community Member)
-router.post(['/submit-proposal', '/submit'], optionalAuth, async (req: AuthRequest, res: Response) => {
+router.post(['/submit-proposal', '/submit'], proposalRateLimiter, optionalAuth, async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
+    const parsed = eventProposalSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid event proposal details.' });
+    }
     const {
       organizer_name,
       organizer_email,
@@ -26,7 +66,7 @@ router.post(['/submit-proposal', '/submit'], optionalAuth, async (req: AuthReque
       proposed_date,
       start_time,
       end_time,
-      expected_capacity,
+      expected_capacity: capacityNum,
       age_group,
       cover_image_url,
       additional_images_json,
@@ -34,21 +74,7 @@ router.post(['/submit-proposal', '/submit'], optionalAuth, async (req: AuthReque
       ticketing_details,
       sponsorship_requirements,
       additional_notes
-    } = req.body;
-
-    if (!organizer_name?.trim() || !organizer_email?.trim() || !organizer_phone?.trim()) {
-      return res.status(400).json({ error: 'Organizer name, email, and phone number are required.' });
-    }
-    if (!title?.trim() || !category?.trim() || !short_description?.trim() || !detailed_description?.trim()) {
-      return res.status(400).json({ error: 'Event title, category, short summary, and detailed description are required.' });
-    }
-    if (!city?.trim() || !proposed_date?.trim() || !start_time?.trim()) {
-      return res.status(400).json({ error: 'City, proposed date, and start time are required.' });
-    }
-    const capacityNum = parseInt(expected_capacity, 10);
-    if (isNaN(capacityNum) || capacityNum <= 0) {
-      return res.status(400).json({ error: 'Expected capacity must be a positive number.' });
-    }
+    } = parsed.data;
 
     if (cover_image_url) {
       const coverCheck = validateSafeMediaUrl(cover_image_url, 'Cover Image');
@@ -121,7 +147,7 @@ router.get('/cities', async (req, res) => {
     const cities = await adapter.query<City>(`
       SELECT
         c.*,
-        (SELECT COUNT(*) FROM events WHERE city_id = c.id AND status IN ('published', 'live')) as active_events_count
+        (SELECT COUNT(*) FROM events e WHERE e.city_id = c.id AND e.status IN ('published', 'live') AND ${getEventsExclusionSql('e')}) as active_events_count
       FROM cities c
       WHERE c.is_active = 1 AND c.name NOT LIKE '%Test%' AND c.id NOT LIKE '%test%'
       ORDER BY c.launch_order ASC
@@ -152,27 +178,7 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
       FROM events e
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
-      WHERE e.id NOT IN (
-        'evt_0c60a236b34b4a0d',
-        'evt_79dc1916bb254db6',
-        'evt_6c9c72169c6540',
-        'evt_pune_draft_02',
-        'evt_pune_cafe_04',
-        'evt_mum_acoustic_08',
-        'evt_hyd_sports_03',
-        'evt_pune_trek_06',
-        'evt_blr_futsal_07',
-        'evt_hyd_cinema_05',
-        'evt_hyd_founders_09',
-        'evt_b19f40e669fa49',
-        'evt_hyd_auction_01',
-        'evt_hyd_past_10'
-      )
-      AND e.title NOT LIKE '%Phase 6 Ops%'
-      AND e.title NOT LIKE '%Safe Event%'
-      AND e.description NOT LIKE '%E2E%'
-      AND e.title != 'hello'
-      AND e.description != 'hello'
+      WHERE ${getEventsExclusionSql('e')}
     `;
     const params: any[] = [];
 
@@ -182,8 +188,18 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
     }
 
     if (category && category !== 'all') {
-      query += ` AND e.category = ?`;
-      params.push(category);
+      const catNorm = String(category).trim().toLowerCase();
+      const categoryAliases: Record<string, string[]> = {
+        cafe: ['cafe', 'cafe_meetup'],
+        cafe_meetup: ['cafe_meetup', 'cafe'],
+        movie: ['movie', 'movies'],
+        movies: ['movies', 'movie'],
+        creative: ['creative', 'creativity'],
+        creativity: ['creativity', 'creative'],
+      };
+      const matchedCategories = categoryAliases[catNorm] || [String(category).trim()];
+      query += ` AND LOWER(e.category) IN (${matchedCategories.map(() => 'LOWER(?)').join(', ')})`;
+      params.push(...matchedCategories);
     }
 
     if (search && typeof search === 'string' && search.trim()) {
@@ -193,9 +209,9 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
     }
 
     if (price_filter === 'free') {
-      query += ` AND (e.entry_fee LIKE '%Free%' OR e.entry_fee = '0' OR e.entry_fee LIKE '%0%')`;
+      query += ` AND (LOWER(COALESCE(e.entry_fee, '')) LIKE '%free%' OR TRIM(COALESCE(e.entry_fee, '')) IN ('0', '₹0', 'INR 0'))`;
     } else if (price_filter === 'paid') {
-      query += ` AND (e.entry_fee NOT LIKE '%Free%')`;
+      query += ` AND NOT (LOWER(COALESCE(e.entry_fee, '')) LIKE '%free%' OR TRIM(COALESCE(e.entry_fee, '')) IN ('0', '₹0', 'INR 0'))`;
     }
 
     if (timeframe === 'past') {
@@ -225,23 +241,7 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
     const adapter = getDatabaseAdapter();
     const { id } = req.params;
 
-    const excludedIds = [
-      'evt_0c60a236b34b4a0d',
-      'evt_79dc1916bb254db6',
-      'evt_6c9c72169c6540',
-      'evt_pune_draft_02',
-      'evt_pune_cafe_04',
-      'evt_mum_acoustic_08',
-      'evt_hyd_sports_03',
-      'evt_pune_trek_06',
-      'evt_blr_futsal_07',
-      'evt_hyd_cinema_05',
-      'evt_hyd_founders_09',
-      'evt_b19f40e669fa49',
-      'evt_hyd_auction_01',
-      'evt_hyd_past_10'
-    ];
-    if (excludedIds.includes(id)) {
+    if (isTestEvent({ id })) {
       return res.status(404).json({ error: 'Event not found' });
     }
 
@@ -261,17 +261,21 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
       WHERE e.id = ?
+        AND ${getEventsExclusionSql('e')}
     `, [id]);
 
-    if (!event || event.description?.toLowerCase().includes('e2e') || event.title?.includes('Phase 6 Ops')) {
+    if (!event || isTestEvent(event)) {
       return res.status(404).json({ error: 'Event not found' });
     }
 
-    // Check if current user is registered
+    // Check if current user has an active registration
     let userRegistration: EventRegistration | null = null;
     if (req.user) {
       const reg = await adapter.queryOne<EventRegistration>(`
-        SELECT * FROM event_registrations WHERE event_id = ? AND user_id = ?
+        SELECT * FROM event_registrations
+        WHERE event_id = ? AND user_id = ? AND checkin_status != 'cancelled'
+        ORDER BY created_at DESC
+        LIMIT 1
       `, [id, req.user.id]);
       userRegistration = reg || null;
     }
@@ -299,23 +303,48 @@ router.post('/:id/register', requireAuth, async (req: AuthRequest, res: Response
     }
 
     const result = await adapter.transaction(async (tx) => {
-      // 1. Lock and verify event
+      // 1. Verify event exists and is public/authentic
       const event = await tx.queryOne<Event>('SELECT * FROM events WHERE id = ?', [id]);
-      if (!event) {
-        throw new Error('Event not found');
+      if (!event || isTestEvent(event)) {
+        const err: any = new Error('Event not found');
+        err.statusCode = 404;
+        throw err;
       }
 
-      if (event.seats_booked >= event.seats_total) {
-        throw new Error('Event is completely sold out! Join the waitlist.');
-      }
-
-      // 2. Check if already registered
-      const existing = await tx.queryOne<EventRegistration>('SELECT * FROM event_registrations WHERE event_id = ? AND user_id = ?', [id, userId]);
+      // 2. Check if user already has an active (non-cancelled) registration
+      const existing = await tx.queryOne<EventRegistration>(`
+        SELECT
+          r.*,
+          e.title as event_title,
+          e.event_date,
+          e.event_time,
+          c.name as city_name,
+          v.name as venue_name,
+          v.address as venue_address
+        FROM event_registrations r
+        JOIN events e ON r.event_id = e.id
+        JOIN cities c ON e.city_id = c.id
+        JOIN venues v ON e.venue_id = v.id
+        WHERE r.event_id = ? AND r.user_id = ? AND r.checkin_status != 'cancelled'
+        ORDER BY r.created_at DESC
+        LIMIT 1
+      `, [id, userId]);
       if (existing) {
         return { existing: true, pass: existing };
       }
 
-      // 3. Generate Unique Pass Code & QR Token
+      // 3. Atomically claim seat only when capacity permits (prevents race overbooking)
+      const seatClaim = await tx.execute(
+        'UPDATE events SET seats_booked = seats_booked + 1 WHERE id = ? AND seats_booked < seats_total',
+        [id]
+      );
+      if (seatClaim.changes === 0) {
+        const err: any = new Error('Event is completely sold out! Join the waitlist.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      // 4. Generate Fresh Unique Pass Code & QR Token (leaving any prior cancelled rows intact as history)
       const cityPrefix = event.city_id.includes('hyd') ? 'HYD' : event.city_id.includes('pune') ? 'PUN' : 'STR';
       const uniqueSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
       const passCode = `STR-${cityPrefix}-${uniqueSuffix}`;
@@ -323,14 +352,11 @@ router.post('/:id/register', requireAuth, async (req: AuthRequest, res: Response
 
       const regId = 'reg_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
-      // 4. Insert registration
+      // 5. Insert fresh registration
       await tx.execute(`
         INSERT INTO event_registrations (id, event_id, user_id, pass_code, qr_token, seat_tier, role_type, checkin_status)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed')
       `, [regId, id, userId, passCode, qrToken, seat_tier || 'Confirmed Pass', role || role_type || 'Participant']);
-
-      // 5. Increment event booked seats
-      await tx.execute('UPDATE events SET seats_booked = seats_booked + 1 WHERE id = ?', [id]);
 
       const pass = await tx.queryOne<EventRegistration>(`
         SELECT
@@ -358,7 +384,47 @@ router.post('/:id/register', requireAuth, async (req: AuthRequest, res: Response
       pass: result.pass,
     });
   } catch (err: any) {
-    return res.status(400).json({ error: err.message });
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    const isUniqueConflict =
+      err?.code === '23505' ||
+      err?.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+      String(err?.message || '').toLowerCase().includes('unique constraint') ||
+      String(err?.message || '').toLowerCase().includes('duplicate key');
+    if (isUniqueConflict && req.user?.id) {
+      try {
+        const adapter = getDatabaseAdapter();
+        const existingActive = await adapter.queryOne<EventRegistration>(`
+          SELECT
+            r.*,
+            e.title as event_title,
+            e.event_date,
+            e.event_time,
+            c.name as city_name,
+            v.name as venue_name,
+            v.address as venue_address
+          FROM event_registrations r
+          JOIN events e ON r.event_id = e.id
+          JOIN cities c ON e.city_id = c.id
+          JOIN venues v ON e.venue_id = v.id
+          WHERE r.event_id = ? AND r.user_id = ? AND r.checkin_status != 'cancelled'
+          ORDER BY r.created_at DESC
+          LIMIT 1
+        `, [req.params.id, req.user.id]);
+        if (existingActive) {
+          return res.status(200).json({
+            success: true,
+            existing: true,
+            registration: existingActive,
+            pass: existingActive,
+          });
+        }
+      } catch {
+        // Fall through to safe error response
+      }
+    }
+    return sendSafeServerError(res, err, 'Failed to complete event registration');
   }
 });
 
@@ -370,6 +436,11 @@ router.post('/', requireAuth, requirePermission('events.create'), async (req: Au
 
     if (!city_id || !venue_id || !title || !category || !event_date || !event_time) {
       return res.status(400).json({ error: 'Missing required event fields' });
+    }
+
+    const imgCheck = validateSafeMediaUrl(image_url, 'Event Image URL');
+    if (!imgCheck.valid) {
+      return res.status(400).json({ error: imgCheck.error });
     }
 
     const eventId = 'evt_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
@@ -389,14 +460,14 @@ router.post('/', requireAuth, requirePermission('events.create'), async (req: Au
       seats_total || 60,
       entry_fee || 'Free Entry',
       is_flagship ? 1 : 0,
-      image_url || 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800',
+      imgCheck.value || 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800',
       req.user!.id
     ]);
 
     const createdEvent = await adapter.queryOne('SELECT * FROM events WHERE id = ?', [eventId]);
     return res.status(201).json({ message: 'Event created successfully', event: createdEvent });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to create event');
   }
 });
 

@@ -11,6 +11,7 @@ import { config } from '../config/env';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { validateSafeMediaUrl, sendSafeServerError } from '../services/securityService';
 import { d1BridgeClient } from '../services/d1BridgeClient';
+import { isTestUser } from '../services/productionSafetyFilter';
 
 const router = Router();
 
@@ -98,7 +99,7 @@ router.post('/register', authRateLimiter, async (req, res) => {
       VALUES (?, ?, ?, ?, ?, 'user', 'NOT_STARTED')
     `, [id, email.trim().toLowerCase(), password_hash, full_name.trim(), defaultAvatar || null]);
 
-    const user = await adapter.queryOne<User>('SELECT id, email, full_name, avatar_url, role, onboarding_status, created_at, updated_at FROM users WHERE id = ?', [id]);
+    const user = await adapter.queryOne<User>('SELECT id, email, full_name, avatar_url, role, onboarding_status, token_version, created_at, updated_at FROM users WHERE id = ?', [id]);
     if (!user) {
       return sendSafeServerError(res, new Error('Failed to retrieve newly created user'), 'Failed to create user account');
     }
@@ -136,7 +137,7 @@ router.post('/login', authRateLimiter, async (req, res) => {
       // Default path: Existing Database via Adapter (SQLite & PostgreSQL)
       const adapter = getDatabaseAdapter();
       userRecord = await adapter.queryOne<User & { password_hash: string; account_status?: string }>(`
-        SELECT id, email, password_hash, full_name, avatar_url, role, account_status, onboarding_status, created_at, updated_at
+        SELECT id, email, password_hash, full_name, avatar_url, role, account_status, onboarding_status, token_version, created_at, updated_at
         FROM users
         WHERE lower(email) = lower(?)
       `, [email.trim()]);
@@ -168,7 +169,7 @@ router.post('/login', authRateLimiter, async (req, res) => {
       }
     }
 
-    if (userRecord.account_status === 'suspended') {
+    if (userRecord.account_status === 'suspended' || isTestUser(userRecord)) {
       return res.status(403).json({ error: 'This account has been suspended by an administrator.' });
     }
 
@@ -199,19 +200,33 @@ router.post('/login', authRateLimiter, async (req, res) => {
 });
 
 router.post('/logout', requireAuth, async (req: AuthRequest, res: Response) => {
-  if (hasAnyAdminAccess(req.user!.role)) {
-    await recordAuditLog({
-      actorId: req.user!.id,
-      actorName: req.user!.full_name,
-      actorRole: req.user!.role,
-      action: 'ADMIN_LOGOUT',
-      entityType: 'auth_session',
-      entityId: req.user!.id,
-      result: 'success',
-      source: 'auth_api',
-    });
+  try {
+    if (config.useD1AuthBridge) {
+      await d1BridgeClient.revokeUserTokens(req.user!.id).catch(() => {});
+    } else {
+      const adapter = getDatabaseAdapter();
+      await adapter.execute(
+        'UPDATE users SET token_version = COALESCE(token_version, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [req.user!.id]
+      );
+    }
+
+    if (hasAnyAdminAccess(req.user!.role)) {
+      await recordAuditLog({
+        actorId: req.user!.id,
+        actorName: req.user!.full_name,
+        actorRole: req.user!.role,
+        action: 'ADMIN_LOGOUT',
+        entityType: 'auth_session',
+        entityId: req.user!.id,
+        result: 'success',
+        source: 'auth_api',
+      });
+    }
+    return res.json({ success: true, message: 'Logged out cleanly and session revoked' });
+  } catch (err: any) {
+    return sendSafeServerError(res, err, 'Logout failed');
   }
-  return res.json({ success: true, message: 'Logged out cleanly' });
 });
 
 router.get('/me', requireAuth, async (req: AuthRequest, res: Response) => {

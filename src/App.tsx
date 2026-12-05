@@ -3,10 +3,18 @@ import { useAuth } from './context/AuthContext';
 import { Navbar, ActiveTab } from './components/common/Navbar';
 import { BottomNav } from './components/common/BottomNav';
 import { LandingPage } from './components/landing/LandingPage';
-import { AuthView } from './components/auth/AuthView';
 import { OnboardingGuard } from './components/onboarding/OnboardingGuard';
 import { StroomLogo } from './components/common/StroomLogo';
+import { SiteFooter } from './components/common/SiteFooter';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+
+const AuthView = React.lazy(() =>
+  import('./components/auth/AuthView').then((m) => ({ default: m.AuthView }))
+);
+const PublicProfileModal = React.lazy(() =>
+  import('./components/profile/PublicProfileModal').then((m) => ({ default: m.PublicProfileModal }))
+);
+import type { ParticipantHubTab } from './components/dashboard/ParticipantDashboard';
 
 // Route-level code splitting for secondary pages & role portals
 const DiscoverEventsPage = lazy(() => import('./components/events/DiscoverEventsPage').then((m) => ({ default: m.DiscoverEventsPage })));
@@ -93,13 +101,50 @@ export const App: React.FC = () => {
 
   // Sub-resource state
   const [selectedEventId, setSelectedEventId] = useState<string>(
-    initialRoute.tab === 'event_details' && initialRoute.resourceId ? initialRoute.resourceId : 'evt_hyd_sports_03'
+    initialRoute.tab === 'event_details' && initialRoute.resourceId ? initialRoute.resourceId : ''
   );
   const [selectedCommunityId, setSelectedCommunityId] = useState<string>(
-    initialRoute.tab === 'community_details' && initialRoute.resourceId ? initialRoute.resourceId : 'comm_hyd_cricket'
+    initialRoute.tab === 'community_details' && initialRoute.resourceId ? initialRoute.resourceId : ''
   );
   const [discoverCategory, setDiscoverCategory] = useState<string>('all');
+  const [discoverCity, setDiscoverCity] = useState<string>('all');
+  const [participantSubTab, setParticipantSubTab] = useState<ParticipantHubTab>('overview');
+  const [sharedMember, setSharedMember] = useState<{
+    memberId: string;
+    showCity: boolean;
+    showStamps: boolean;
+    showBadges: boolean;
+  } | null>(null);
   const [contactInitialTab, setContactInitialTab] = useState<'faqs' | 'contact'>('faqs');
+
+  // Normalize legacy auction URLs cleanly in address bar & handle shared passport hash links
+  useEffect(() => {
+    const clean = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (clean === '/auction' || clean.startsWith('/auction/') || clean === '/auctions' || clean.startsWith('/auctions/')) {
+      window.history.replaceState({ tab: 'discover' }, '', '/discover');
+    }
+
+    const syncMemberHash = () => {
+      const hash = window.location.hash || '';
+      if (hash.startsWith('#member=')) {
+        const params = new URLSearchParams(hash.slice(1));
+        const memberId = (params.get('member') || '').trim();
+        if (memberId) {
+          setSharedMember({
+            memberId,
+            showCity: params.get('city') !== '0',
+            showStamps: params.get('stamps') !== '0',
+            showBadges: params.get('badges') !== '0',
+          });
+          return;
+        }
+      }
+      setSharedMember(null);
+    };
+    syncMemberHash();
+    window.addEventListener('hashchange', syncMemberHash);
+    return () => window.removeEventListener('hashchange', syncMemberHash);
+  }, []);
 
   const navigateToTab = (tab: ActiveTab, resourceId?: string) => {
     if (tab === 'event_details' && resourceId) {
@@ -109,15 +154,15 @@ export const App: React.FC = () => {
       setSelectedCommunityId(resourceId);
     }
 
-    // Redirect unauthenticated users requesting protected Partner Portal -> preserve destination
-    if (!isLoading && !isAuthenticated && tab === 'partner') {
-      setIntendedTab('partner');
+    // Redirect unauthenticated users requesting protected Partner Portal, Participant Hub, or Admin Console -> preserve destination
+    if (!isLoading && !isAuthenticated && (tab === 'partner' || tab === 'participant' || tab === 'admin')) {
+      setIntendedTab(tab);
       setShowAuthModal(true);
-      const targetPath = getPathForTab('partner');
+      const targetPath = getPathForTab(tab);
       if (window.location.pathname !== targetPath) {
-        window.history.pushState({ tab: 'partner' }, '', targetPath);
+        window.history.pushState({ tab }, '', targetPath);
       }
-      setCurrentTab('partner');
+      setCurrentTab(tab);
       return;
     }
 
@@ -128,12 +173,18 @@ export const App: React.FC = () => {
     }
   };
 
-  // Handle direct route access to protected Partner Portal when logged out
+  // Handle direct route access to protected portals when logged out
   useEffect(() => {
-    if (!isLoading && !isAuthenticated && currentTab === 'partner' && !prevAuthRef.current && intendedTab === 'partner') {
+    if (
+      !isLoading &&
+      !isAuthenticated &&
+      (currentTab === 'partner' || currentTab === 'participant' || currentTab === 'admin') &&
+      !prevAuthRef.current
+    ) {
+      setIntendedTab(currentTab);
       setShowAuthModal(true);
     }
-  }, [isLoading, isAuthenticated, currentTab, intendedTab]);
+  }, [isLoading, isAuthenticated, currentTab]);
 
   // Handle login completion & logout cleanup
   useEffect(() => {
@@ -178,6 +229,87 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  // Route-level SEO metadata, canonical URL, and noindex guard for private portals
+  useEffect(() => {
+    const seoMap: Record<ActiveTab, { title: string; desc: string; path: string; noindex?: boolean }> = {
+      landing: {
+        title: 'STROOM — Strangers Today. Stories Tomorrow. | Community & Real-World Experiences',
+        desc: 'Discover curated real-world experiences, box cricket leagues, café meetups, and community circles across India.',
+        path: '/',
+      },
+      discover: {
+        title: 'Discover Experiences | STROOM (Strangers Room)',
+        desc: 'Explore upcoming curated real-world experiences, sports meetups, café socials, and creative sessions near you.',
+        path: '/discover',
+      },
+      event_details: {
+        title: 'Experience Details | STROOM',
+        desc: 'View venue, schedule, seat availability, and register for an official STROOM digital entry pass.',
+        path: selectedEventId ? `/events/${selectedEventId}` : '/discover',
+      },
+      communities: {
+        title: 'Local Communities | STROOM',
+        desc: 'Join verified interest-based circles for sports, cafés, board games, cinema, and founders across Indian cities.',
+        path: '/communities',
+      },
+      community_details: {
+        title: 'Community Circle | STROOM',
+        desc: 'Connect with verified community members and explore upcoming circle gatherings on STROOM.',
+        path: selectedCommunityId ? `/communities/${selectedCommunityId}` : '/communities',
+      },
+      about: {
+        title: 'About STROOM | Real-World Social Experiences',
+        desc: 'Learn how STROOM turns shared interests into authentic real-world connections and safe community spaces.',
+        path: '/about',
+      },
+      partner_with_us: {
+        title: 'Host an Event or Partner Your Venue | STROOM',
+        desc: 'Collaborate with STROOM to host curated experiences or bring community footfall to your venue.',
+        path: '/partner-with-us',
+      },
+      contact_faq: {
+        title: 'FAQs & Contact Support | STROOM',
+        desc: 'Find answers to frequently asked questions about STROOM passes, safety, and event hosting or contact us.',
+        path: '/contact',
+      },
+      participant: {
+        title: 'Participant Hub & Passport | STROOM',
+        desc: 'Manage your active STROOM event passes, verified attendance stamps, and community profile.',
+        path: '/participant',
+        noindex: true,
+      },
+      partner: {
+        title: 'Partner Portal Dashboard | STROOM',
+        desc: 'STROOM Business Partner portal for verified venues, collaborations, and coupon campaigns.',
+        path: '/partner',
+        noindex: true,
+      },
+      admin: {
+        title: 'Admin Console | STROOM',
+        desc: 'STROOM administrative operations console.',
+        path: '/admin',
+        noindex: true,
+      },
+    };
+
+    const meta = showAuthModal
+      ? {
+          title: 'Sign In / Join STROOM',
+          desc: 'Sign in or create a STROOM account to register for curated real-world experiences.',
+          path: '/login',
+          noindex: true,
+        }
+      : seoMap[currentTab] || seoMap.landing;
+
+    document.title = meta.title;
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) descEl.setAttribute('content', meta.desc);
+    const robotsEl = document.querySelector('meta[name="robots"]');
+    if (robotsEl) robotsEl.setAttribute('content', meta.noindex ? 'noindex, nofollow' : 'index, follow');
+    const canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (canonicalEl) canonicalEl.setAttribute('href', `https://strangersroom.in${meta.path}`);
+  }, [currentTab, selectedEventId, selectedCommunityId, showAuthModal]);
+
   // Scroll to top upon tab switch
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -197,19 +329,21 @@ export const App: React.FC = () => {
   // If user requested Auth view (or redirected from protected Partner Portal)
   if (showAuthModal) {
     return (
-      <AuthView
-        intendedDestination={intendedTab}
-        onBackToHome={() => {
-          setShowAuthModal(false);
-          const wasPartnerRedirect = intendedTab === 'partner' || currentTab === 'partner';
-          setIntendedTab(null);
-          if (wasPartnerRedirect && !isAuthenticated) {
-            navigateToTab('partner_with_us');
-          } else if (['participant', 'admin'].includes(currentTab) && !isAuthenticated) {
-            navigateToTab('landing');
-          }
-        }}
-      />
+      <React.Suspense fallback={<RouteSuspenseFallback />}>
+        <AuthView
+          intendedDestination={intendedTab}
+          onBackToHome={() => {
+            setShowAuthModal(false);
+            const wasPartnerRedirect = intendedTab === 'partner' || currentTab === 'partner';
+            setIntendedTab(null);
+            if (wasPartnerRedirect && !isAuthenticated) {
+              navigateToTab('partner_with_us');
+            } else if (['participant', 'admin'].includes(currentTab) && !isAuthenticated) {
+              navigateToTab('landing');
+            }
+          }}
+        />
+      </React.Suspense>
     );
   }
 
@@ -226,8 +360,13 @@ export const App: React.FC = () => {
             if (tab === 'contact_faq') {
               setContactInitialTab('faqs');
             }
+            if (tab === 'discover') {
+              setDiscoverCategory('all');
+              setDiscoverCity('all');
+            }
             navigateToTab(tab);
           }}
+          onSelectParticipantSubTab={(sub) => setParticipantSubTab(sub)}
           onTriggerQuiz={() => setIsForceQuiz(true)}
           onOpenAuth={() => {
             setIntendedTab(null);
@@ -251,8 +390,9 @@ export const App: React.FC = () => {
                 setShowAuthModal(true);
               }}
               onGoToParticipant={() => navigateToTab('participant')}
-              onGoToDiscover={(category?: string) => {
+              onGoToDiscover={(category?: string, city?: string) => {
                 setDiscoverCategory(category || 'all');
+                setDiscoverCity(city || 'all');
                 navigateToTab('discover');
               }}
               onGoToEventDetails={(eventId: string) => navigateToTab('event_details', eventId)}
@@ -272,9 +412,10 @@ export const App: React.FC = () => {
           )}
 
           {/* 2. Discover Events Page */}
-          {currentTab === 'discover' && (
+          {(currentTab === 'discover' || (currentTab === 'event_details' && !selectedEventId)) && (
             <DiscoverEventsPage
               initialCategory={discoverCategory}
+              initialCity={discoverCity}
               onSelectEvent={(eventId: string) => navigateToTab('event_details', eventId)}
               onGoToCommunities={() => navigateToTab('communities')}
               onGoToSubmitEvent={() => navigateToTab('partner_with_us')}
@@ -287,7 +428,7 @@ export const App: React.FC = () => {
           )}
 
           {/* 3. Event Details Page */}
-          {currentTab === 'event_details' && (
+          {currentTab === 'event_details' && selectedEventId && (
             <EventDetailsPage
               eventId={selectedEventId}
               onBack={() => navigateToTab('discover')}
@@ -354,13 +495,14 @@ export const App: React.FC = () => {
           )}
 
           {/* 9. Participant Dashboard & Passes */}
-          {currentTab === 'participant' && (
+          {currentTab === 'participant' && isAuthenticated && (
             <ErrorBoundary
               fallbackTitle="Participant Hub"
               fallbackMessage="Your Participant Hub encountered an unexpected display issue. Click Reload to restore your passes and passport."
               onReset={() => navigateToTab('participant')}
             >
               <ParticipantDashboard
+                initialSubTab={participantSubTab}
                 onExploreEvents={() => navigateToTab('discover')}
                 onTriggerQuiz={() => setIsForceQuiz(true)}
                 onGoToCommunities={() => navigateToTab('communities')}
@@ -388,7 +530,7 @@ export const App: React.FC = () => {
           )}
 
           {/* 11. Admin Console */}
-          {currentTab === 'admin' && (
+          {currentTab === 'admin' && isAuthenticated && (
             <ErrorBoundary
               fallbackTitle="STROOM Admin Control Center"
               fallbackMessage="The Admin Console encountered an unexpected rendering issue. Click Reload to restore."
@@ -400,6 +542,24 @@ export const App: React.FC = () => {
           </Suspense>
         </main>
 
+        {/* Global Semantic Footer outside <main> */}
+        {currentTab === 'landing' && (
+          <SiteFooter
+            onGoToDiscover={() => navigateToTab('discover')}
+            onGoToCommunities={() => navigateToTab('communities')}
+            onGoToAbout={() => navigateToTab('about')}
+            onGoToPartnerWithUs={() => navigateToTab('partner_with_us')}
+            onGoToContact={() => {
+              setContactInitialTab('contact');
+              navigateToTab('contact_faq');
+            }}
+            onGoToFaqs={() => {
+              setContactInitialTab('faqs');
+              navigateToTab('contact_faq');
+            }}
+          />
+        )}
+
         {/* Mobile Bottom Navigation */}
         <BottomNav
           currentTab={currentTab}
@@ -410,6 +570,27 @@ export const App: React.FC = () => {
             setShowAuthModal(true);
           }}
         />
+
+        {/* Shared Public Member Passport Modal (#member=...) */}
+        {sharedMember && (
+          <React.Suspense fallback={null}>
+            <PublicProfileModal
+              memberIdOrId={sharedMember.memberId}
+              isOpen={true}
+              privacyFlags={{
+                showCity: sharedMember.showCity,
+                showStamps: sharedMember.showStamps,
+                showBadges: sharedMember.showBadges,
+              }}
+              onClose={() => {
+                setSharedMember(null);
+                if (window.location.hash.startsWith('#member=')) {
+                  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                }
+              }}
+            />
+          </React.Suspense>
+        )}
       </OnboardingGuard>
     </div>
   );

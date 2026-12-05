@@ -104,6 +104,10 @@ async function runBatch2Tests() {
   fs.copyFileSync(path.resolve(process.cwd(), 'data', 'test_temp.db'), disposableDbPath);
 
   const sqliteRaw = new Database(disposableDbPath);
+  const uColsB2 = sqliteRaw.prepare('PRAGMA table_info(users)').all().map((c: any) => c.name);
+  if (!uColsB2.includes('token_version')) {
+    sqliteRaw.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+  }
   const sqliteAdapter = new SqliteAdapter(sqliteRaw);
   const app = createApp();
   const client = new TestClient(app);
@@ -117,7 +121,7 @@ async function runBatch2Tests() {
     setDatabaseAdapter(sqliteAdapter);
 
     // 1. User Registration
-    const regEmail = `test_b2_${Date.now()}@stroom.test`;
+    const regEmail = `qa_b2_${Date.now()}@qa.stroom.invalid`;
     const regRes = await client.req('POST', '/api/auth/register', {
       body: { email: regEmail, password: 'password123', full_name: 'Batch Two Tester' }
     });

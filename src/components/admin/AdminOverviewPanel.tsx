@@ -179,7 +179,7 @@ export const AdminOverviewPanel: React.FC<AdminOverviewPanelProps> = ({
                 <button
                   key={qa.label}
                   onClick={() => onNavigateSection(qa.section)}
-                  className="px-3.5 py-2 rounded-xl bg-stroom-ivory hover:bg-stroom-orange hover:text-white border border-stroom-borderLight text-xs font-extrabold text-stroom-black transition-all flex items-center gap-1.5"
+                  className="group px-3.5 py-2 rounded-xl bg-stroom-ivory hover:bg-stroom-orange hover:text-white border border-stroom-borderLight text-xs font-extrabold text-stroom-black transition-all flex items-center gap-1.5"
                 >
                   <Icon className="w-3.5 h-3.5 text-stroom-orange group-hover:text-white" />
                   <span>{qa.label}</span>
@@ -206,19 +206,23 @@ export const AdminOverviewPanel: React.FC<AdminOverviewPanelProps> = ({
             )}
           </div>
           <div className="space-y-2 text-xs">
-            {(act.recentRegistrations || []).map((r: any) => (
-              <div key={r.id} className="p-2.5 rounded-xl bg-stroom-ivory flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-bold text-stroom-black truncate">{r.member_name} — {r.event_title}</p>
-                  <p className="text-[10px] font-mono text-stone-500">{r.pass_code}</p>
+            {(act.recentRegistrations || []).length === 0 ? (
+              <p className="text-xs text-stone-400 py-4 text-center">No recent registrations or door check-ins recorded.</p>
+            ) : (
+              (act.recentRegistrations || []).map((r: any) => (
+                <div key={r.id} className="p-2.5 rounded-xl bg-stroom-ivory flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-stroom-black truncate">{r.member_name} — {r.event_title}</p>
+                    <p className="text-[10px] font-mono text-stone-500">{r.pass_code}</p>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${
+                    r.checkin_status === 'checked_in' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
+                  }`}>
+                    {r.checkin_status}
+                  </span>
                 </div>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${
-                  r.checkin_status === 'checked_in' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
-                }`}>
-                  {r.checkin_status}
-                </span>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
@@ -233,17 +237,21 @@ export const AdminOverviewPanel: React.FC<AdminOverviewPanelProps> = ({
             )}
           </div>
           <div className="space-y-2 text-xs">
-            {(act.partnerApplications || []).slice(0, 4).map((p: any) => (
-              <div key={p.id} className="p-2.5 rounded-xl bg-stroom-ivory flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-bold text-stroom-black truncate">{p.business_name}</p>
-                  <p className="text-[10px] text-stone-500">{p.category} • {p.city}</p>
+            {(act.partnerApplications || []).length === 0 ? (
+              <p className="text-xs text-stone-400 py-4 text-center">No partner applications pending review.</p>
+            ) : (
+              (act.partnerApplications || []).slice(0, 4).map((p: any) => (
+                <div key={p.id} className="p-2.5 rounded-xl bg-stroom-ivory flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-stroom-black truncate">{p.business_name}</p>
+                    <p className="text-[10px] text-stone-500">{p.category} • {p.city}</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-stroom-cream text-stroom-deep text-[10px] font-black uppercase shrink-0">
+                    {p.verification_status}
+                  </span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-stroom-cream text-stroom-deep text-[10px] font-black uppercase shrink-0">
-                  {p.verification_status}
-                </span>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

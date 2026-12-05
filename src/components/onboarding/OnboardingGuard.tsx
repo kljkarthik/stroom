@@ -1,10 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { QuizData, QuizSession } from '../../types';
-import { WelcomeScreen } from './WelcomeScreen';
-import { QuizContainer } from './QuizContainer';
-import { QuizCompletionScreen } from './QuizCompletionScreen';
+
+const WelcomeScreen = React.lazy(() =>
+  import('./WelcomeScreen').then((m) => ({ default: m.WelcomeScreen }))
+);
+const QuizContainer = React.lazy(() =>
+  import('./QuizContainer').then((m) => ({ default: m.QuizContainer }))
+);
+const QuizCompletionScreen = React.lazy(() =>
+  import('./QuizCompletionScreen').then((m) => ({ default: m.QuizCompletionScreen }))
+);
 
 type OnboardingStep = 'welcome' | 'quiz' | 'completion' | 'none';
 
@@ -110,11 +117,13 @@ export const OnboardingGuard: React.FC<OnboardingGuardProps> = ({
   if (step === 'welcome') {
     return (
       <div className="min-h-screen bg-stroom-ivory text-stroom-black py-4">
-        <WelcomeScreen
-          onStart={handleStartFromWelcome}
-          onSkip={handleSkip}
-          isLoading={isLoading}
-        />
+        <Suspense fallback={<div className="min-h-[60vh]" />}>
+          <WelcomeScreen
+            onStart={handleStartFromWelcome}
+            onSkip={handleSkip}
+            isLoading={isLoading}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -122,13 +131,15 @@ export const OnboardingGuard: React.FC<OnboardingGuardProps> = ({
   if (step === 'quiz' && quizData && session) {
     return (
       <div className="min-h-screen bg-stroom-ivory text-stroom-black py-4">
-        <QuizContainer
-          session={session}
-          quizData={quizData}
-          initialResponses={responses}
-          onComplete={handleComplete}
-          onSkip={handleSkip}
-        />
+        <Suspense fallback={<div className="min-h-[60vh]" />}>
+          <QuizContainer
+            session={session}
+            quizData={quizData}
+            initialResponses={responses}
+            onComplete={handleComplete}
+            onSkip={handleSkip}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -136,10 +147,12 @@ export const OnboardingGuard: React.FC<OnboardingGuardProps> = ({
   if (step === 'completion') {
     return (
       <div className="min-h-screen bg-stroom-ivory text-stroom-black py-4">
-        <QuizCompletionScreen
-          preferences={completedPreferences}
-          onFinish={handleFinishCompletion}
-        />
+        <Suspense fallback={<div className="min-h-[60vh]" />}>
+          <QuizCompletionScreen
+            preferences={completedPreferences}
+            onFinish={handleFinishCompletion}
+          />
+        </Suspense>
       </div>
     );
   }

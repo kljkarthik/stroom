@@ -174,7 +174,7 @@ export const AdminVenuesFinancePanel: React.FC<AdminVenuesFinancePanelProps> = (
             {mode === 'venues'
               ? 'Verify venue capacity and partner status across STROOM cities before assigning flagship events.'
               : mode === 'payments'
-              ? 'Audit real pass & event transactions recorded in SQLite and process authorized refunds.'
+              ? 'Audit real pass & event transactions recorded in the platform database and process authorized refunds.'
               : 'Publish preference-aware in-app announcements to members, cities, clubs, events, or business partners.'}
           </p>
         </div>

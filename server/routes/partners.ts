@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import crypto from 'crypto';
+import { z } from 'zod';
 import { getDatabaseAdapter } from '../db/adapter';
 import { requireAuth, AuthRequest, optionalAuth } from '../middleware/auth';
 import { Venue, Coupon, PartnerProposal } from '../types';
@@ -12,8 +13,38 @@ import {
   buildCsvExport,
 } from '../services/partnerService';
 import { recordAuditLog } from '../services/auditService';
+import { validateSafeMediaUrl, sendSafeServerError } from '../services/securityService';
+import { createRateLimiter } from '../middleware/rateLimit';
+import { config } from '../config/env';
+import {
+  getEventsExclusionSql,
+  getVenuesExclusionSql,
+  getPartnersExclusionSql,
+  getCouponsExclusionSql,
+  getUsersExclusionSql,
+} from '../services/productionSafetyFilter';
 
 const router = Router();
+
+const partnerProposalRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: () => (config.isTest ? 200 : 12),
+  keyPrefix: 'partner_proposal',
+  message: 'Too many partnership proposals submitted. Please wait a few minutes and try again.',
+});
+
+const partnerProposalSchema = z.object({
+  venue_id: z.string().trim().max(80).nullable().optional(),
+  proposer_name: z.string().trim().min(2, 'Contact person name is required.').max(120),
+  proposer_email: z.string().trim().email('Please provide a valid work email address.').max(180),
+  proposer_phone: z.string().trim().max(30).optional(),
+  venue_name: z.string().trim().min(2, 'Venue or business name is required.').max(160),
+  city: z.string().trim().min(2, 'City is required.').max(80),
+  event_type: z.string().trim().min(2, 'Event or collaboration type is required.').max(120),
+  proposed_date: z.string().trim().min(4, 'Proposed date is required.').max(40),
+  expected_attendees: z.coerce.number().int().min(1).max(10000).optional(),
+  perks_offered: z.string().trim().max(2000).optional(),
+});
 
 function requirePartnerAdmin(req: AuthRequest, res: Response): boolean {
   if (!req.user || !isAdminOrPartnerManager(req.user.role)) {
@@ -24,6 +55,9 @@ function requirePartnerAdmin(req: AuthRequest, res: Response): boolean {
 }
 
 function handlePartnerErr(res: Response, err: any) {
+  if (!err?.status && /sqlite|postgres|syntax|relation|column|constraint|econn/i.test(String(err?.message || ''))) {
+    return sendSafeServerError(res, err, 'Partner operation failed');
+  }
   const status = err.status || 400;
   return res.status(status).json({ error: err.message || 'Partner operation failed' });
 }
@@ -41,11 +75,12 @@ router.get('/venues', async (req, res) => {
         v.*,
         c.name as city_name,
         c.state as state_name,
-        (SELECT COUNT(*) FROM events WHERE venue_id = v.id) as total_events_hosted,
-        (SELECT COUNT(*) FROM coupons WHERE venue_id = v.id AND status = 'active' AND COALESCE(approval_status, 'Active') = 'Active') as active_coupons_count
+        (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.id AND ${getEventsExclusionSql('e')}) as total_events_hosted,
+        (SELECT COUNT(*) FROM coupons cp WHERE cp.venue_id = v.id AND cp.status = 'active' AND COALESCE(cp.approval_status, 'Active') = 'Active' AND ${getCouponsExclusionSql('cp')}) as active_coupons_count
       FROM venues v
       JOIN cities c ON v.city_id = c.id
       WHERE v.is_verified = 1
+        AND ${getVenuesExclusionSql('v')}
       ORDER BY v.partnership_tier DESC, v.name ASC
     `) as Venue[];
 
@@ -66,6 +101,7 @@ router.get('/stats/:venueId', async (req, res) => {
       FROM venues v
       JOIN cities c ON v.city_id = c.id
       WHERE v.id = ?
+        AND ${getVenuesExclusionSql('v')}
     `, [venueId]) as Venue | undefined;
 
     if (!venue) {
@@ -80,10 +116,11 @@ router.get('/stats/:venueId', async (req, res) => {
         e.event_time,
         e.status,
         e.seats_total as expected_attendees,
-        (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id AND checkin_status != 'cancelled') as registered_attendees,
-        (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id AND checkin_status = 'checked_in') as actual_attendees
+        (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status != 'cancelled' AND ${getUsersExclusionSql('u')}) as registered_attendees,
+        (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status = 'checked_in' AND ${getUsersExclusionSql('u')}) as actual_attendees
       FROM events e
       WHERE e.venue_id = ?
+        AND ${getEventsExclusionSql('e')}
       ORDER BY e.event_date DESC
     `, [venueId]);
 
@@ -94,6 +131,7 @@ router.get('/stats/:venueId', async (req, res) => {
         (SELECT COALESCE(SUM(order_amount), 0) FROM coupon_redemptions WHERE coupon_id = c.id AND order_amount IS NOT NULL) as verified_order_total
       FROM coupons c
       WHERE c.venue_id = ?
+        AND ${getCouponsExclusionSql('c')}
     `, [venueId]);
 
     const aggregate = {
@@ -128,9 +166,13 @@ router.get('/stats/:venueId', async (req, res) => {
 });
 
 // 3. POST Submit Public Collaboration Proposal (Partner With Us page)
-router.post('/proposals', optionalAuth, async (req: AuthRequest, res: Response) => {
+router.post('/proposals', partnerProposalRateLimiter, optionalAuth, async (req: AuthRequest, res: Response) => {
     const adapter = getDatabaseAdapter();
   try {
+    const parsed = partnerProposalSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Missing or invalid proposal fields' });
+    }
     const {
       venue_id,
       proposer_name,
@@ -142,11 +184,7 @@ router.post('/proposals', optionalAuth, async (req: AuthRequest, res: Response) 
       proposed_date,
       expected_attendees,
       perks_offered,
-    } = req.body;
-
-    if (!proposer_name || !proposer_email || !venue_name || !city || !event_type || !proposed_date) {
-      return res.status(400).json({ error: 'Missing required proposal fields' });
-    }
+    } = parsed.data;
 
     const proposalId = 'prop_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
@@ -191,7 +229,7 @@ router.post('/proposals', optionalAuth, async (req: AuthRequest, res: Response) 
       proposalId,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to submit collaboration proposal');
   }
 });
 
@@ -351,9 +389,19 @@ router.post('/onboarding/save', requireAuth, async (req: AuthRequest, res: Respo
       return res.status(400).json({ error: 'Business name, category, and city are required' });
     }
 
+    const logoCheck = validateSafeMediaUrl(business_logo, 'Business Logo URL');
+    if (!logoCheck.valid) return res.status(400).json({ error: logoCheck.error });
+    const coverCheck = validateSafeMediaUrl(cover_url, 'Cover Image URL');
+    if (!coverCheck.valid) return res.status(400).json({ error: coverCheck.error });
+    const websiteCheck = validateSafeMediaUrl(website, 'Website URL');
+    if (!websiteCheck.valid) return res.status(400).json({ error: websiteCheck.error });
+    const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
+    if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
+
     const facilitiesJson = JSON.stringify(Array.isArray(facilities) ? facilities : []);
     const hoursJson = JSON.stringify(operating_hours || {});
     const interestsJson = JSON.stringify(Array.isArray(collaboration_interests) ? collaboration_interests : []);
+    const targetStep = Number(onboarding_step) || 1;
 
     if (partner_id) {
       const { partner } = await assertPartnerAccess(user, partner_id, ['owner', 'manager']);
@@ -375,7 +423,7 @@ router.post('/onboarding/save', requireAuth, async (req: AuthRequest, res: Respo
             collaboration_interests_json = ?,
             business_logo = COALESCE(?, business_logo),
             cover_url = COALESCE(?, cover_url),
-            onboarding_step = MAX(onboarding_step, ?),
+            onboarding_step = CASE WHEN onboarding_step > ? THEN onboarding_step ELSE ? END,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `, [business_name.trim(),
@@ -386,15 +434,16 @@ router.post('/onboarding/save', requireAuth, async (req: AuthRequest, res: Respo
         contact_person,
         contact_email,
         contact_phone,
-        website,
-        maps_url,
+        websiteCheck.value ?? null,
+        mapsCheck.value ?? null,
         capacity ? Number(capacity) : null,
         facilitiesJson,
         hoursJson,
         interestsJson,
-        business_logo,
-        cover_url,
-        Number(onboarding_step) || 1,
+        logoCheck.value ?? null,
+        coverCheck.value ?? null,
+        targetStep,
+        targetStep,
         partner.id]);
 
       const updated = await adapter.queryOne('SELECT * FROM partner_accounts WHERE id = ?', [partner.id]);
@@ -414,17 +463,17 @@ router.post('/onboarding/save', requireAuth, async (req: AuthRequest, res: Respo
       `, [newPartnerId,
         user.id,
         business_name.trim(),
-        business_logo || null,
-        cover_url || null,
+        logoCheck.value || null,
+        coverCheck.value || null,
         category,
         description || '',
         contact_person || user.full_name,
         contact_email || user.email,
         contact_phone || '',
-        website || '',
+        websiteCheck.value || '',
         city,
         address || '',
-        maps_url || '',
+        mapsCheck.value || '',
         Number(capacity) || 50,
         facilitiesJson,
         hoursJson,
@@ -551,6 +600,15 @@ router.put('/accounts/:partnerId/profile', requireAuth, async (req: AuthRequest,
       collaboration_interests,
     } = req.body;
 
+    const logoCheck = validateSafeMediaUrl(business_logo, 'Business Logo URL');
+    if (!logoCheck.valid) return res.status(400).json({ error: logoCheck.error });
+    const coverCheck = validateSafeMediaUrl(cover_url, 'Cover Image URL');
+    if (!coverCheck.valid) return res.status(400).json({ error: coverCheck.error });
+    const websiteCheck = validateSafeMediaUrl(website, 'Website URL');
+    if (!websiteCheck.valid) return res.status(400).json({ error: websiteCheck.error });
+    const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
+    if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
+
     await adapter.execute(`
       UPDATE partner_accounts
       SET business_name = COALESCE(?, business_name),
@@ -573,18 +631,18 @@ router.put('/accounts/:partnerId/profile', requireAuth, async (req: AuthRequest,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `, [business_name,
-      business_logo,
-      cover_url,
+      logoCheck.value ?? null,
+      coverCheck.value ?? null,
       category,
       description,
       contact_person,
       contact_email,
       contact_phone,
-      website,
+      websiteCheck.value ?? null,
       social_links ? JSON.stringify(social_links) : null,
       city,
       address,
-      maps_url,
+      mapsCheck.value ?? null,
       capacity !== undefined ? Number(capacity) : null,
       Array.isArray(facilities) ? JSON.stringify(facilities) : null,
       operating_hours ? JSON.stringify(operating_hours) : null,
@@ -716,6 +774,9 @@ router.post('/accounts/:partnerId/venues', requireAuth, async (req: AuthRequest,
 
     const cityRow = await adapter.queryOne('SELECT id FROM cities WHERE LOWER(name) = LOWER(?) OR id = ?', [city, city]) as { id: string } | undefined;
     const cityId = cityRow?.id || 'city_hyd';
+    const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
+    if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
+
     const venueId = 'ven_' + crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 
     await adapter.execute(`
@@ -743,7 +804,7 @@ router.post('/accounts/:partnerId/venues', requireAuth, async (req: AuthRequest,
       JSON.stringify(Array.isArray(event_spaces) ? event_spaces : []),
       operating_hours || '09:00 AM - 11:00 PM',
       accessibility_info || 'Standard entrance',
-      maps_url || '']);
+      mapsCheck.value || '']);
 
     await logPartnerAudit(partnerId, req.user!.id, req.user!.full_name, 'VENUE_CREATED', 'venue', venueId, { name });
     const venue = await adapter.queryOne('SELECT v.*, c.name as city_name FROM venues v JOIN cities c ON v.city_id = c.id WHERE v.id = ?', [venueId]);
@@ -781,6 +842,9 @@ router.put('/accounts/:partnerId/venues/:venueId', requireAuth, async (req: Auth
       photos,
     } = req.body;
 
+    const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
+    if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
+
     await adapter.execute(`
       UPDATE venues
       SET name = COALESCE(?, name),
@@ -810,7 +874,7 @@ router.put('/accounts/:partnerId/venues/:venueId', requireAuth, async (req: Auth
       contact_name,
       contact_email,
       contact_phone,
-      maps_url,
+      mapsCheck.value ?? null,
       Array.isArray(photos) ? JSON.stringify(photos) : null,
       venueId,
       partnerId]);
@@ -1169,6 +1233,9 @@ router.post('/accounts/:partnerId/campaigns', requireAuth, async (req: AuthReque
       return res.status(400).json({ error: 'Venue, code, title, discount value, and validity end date are required' });
     }
 
+    const imgCheck = validateSafeMediaUrl(image_url, 'Campaign Image URL');
+    if (!imgCheck.valid) return res.status(400).json({ error: imgCheck.error });
+
     const venue = await adapter.queryOne('SELECT id FROM venues WHERE id = ? AND partner_id = ?', [venue_id, partnerId]);
     if (!venue) {
       return res.status(403).json({ error: 'Selected venue does not belong to this partner account' });
@@ -1209,7 +1276,7 @@ router.post('/accounts/:partnerId/campaigns', requireAuth, async (req: AuthReque
       eligible_event_id || null,
       eligible_audience || 'all_members',
       terms_conditions || '',
-      image_url || null,
+      imgCheck.value || null,
       status,
       approvalStatus,
       req.user!.id]);
@@ -1379,8 +1446,23 @@ router.post('/coupons/redeem', requireAuth, async (req: AuthRequest, res: Respon
         throw new Error('Invalid coupon code');
       }
 
-      if (coupon.partner_id && !isAdminOrPartnerManager(req.user!.role)) {
-        await assertPartnerAccess(req.user!, coupon.partner_id);
+      if (!isAdminOrPartnerManager(req.user!.role)) {
+        if (coupon.partner_id) {
+          await assertPartnerAccess(req.user!, coupon.partner_id, ['owner', 'manager', 'staff']);
+        } else {
+          // Legacy coupons without direct partner_id: check whether the venue belongs to an authorized partner user
+          const venuePartner = await tx.queryOne<{ partner_id: string | null }>(
+            'SELECT partner_id FROM venues WHERE id = ?',
+            [coupon.venue_id]
+          );
+          if (venuePartner?.partner_id) {
+            await assertPartnerAccess(req.user!, venuePartner.partner_id, ['owner', 'manager', 'staff']);
+          } else {
+            const err: any = new Error('Forbidden: Only verified partner staff or platform administrators may redeem venue coupons.');
+            err.status = 403;
+            throw err;
+          }
+        }
       }
 
       if (venue_id && coupon.venue_id !== venue_id) {
@@ -1396,11 +1478,11 @@ router.post('/coupons/redeem', requireAuth, async (req: AuthRequest, res: Respon
         throw new Error(`Expired coupon code (valid until ${coupon.valid_until})`);
       }
 
-      if (coupon.actual_redemptions >= coupon.max_redemptions) {
-        throw new Error('Coupon redemption cap reached');
+      const hasOrderAmount = order_amount !== undefined && order_amount !== null && order_amount !== '';
+      const numericAmount = hasOrderAmount ? Number(order_amount) : null;
+      if (numericAmount !== null && (!Number.isFinite(numericAmount) || numericAmount < 0 || numericAmount > 1000000)) {
+        throw new Error('Order amount must be a valid non-negative number');
       }
-
-      const numericAmount = order_amount !== undefined && order_amount !== '' ? Number(order_amount) : null;
       if (coupon.min_purchase && Number(coupon.min_purchase) > 0 && (!numericAmount || numericAmount < Number(coupon.min_purchase))) {
         throw new Error(`Minimum purchase amount of ₹${coupon.min_purchase} is required`);
       }
@@ -1417,6 +1499,15 @@ router.post('/coupons/redeem', requireAuth, async (req: AuthRequest, res: Respon
             throw new Error(`Pass ${cleanPass} is not valid for the eligible event.`);
           }
         }
+      }
+
+      // Atomically claim one redemption slot inside transaction before recording redemption
+      const capUpdate = await tx.execute(
+        'UPDATE coupons SET actual_redemptions = actual_redemptions + 1 WHERE id = ? AND actual_redemptions < max_redemptions',
+        [coupon.id]
+      );
+      if (capUpdate.changes === 0) {
+        throw new Error('Coupon redemption cap reached');
       }
 
       const redemptionId = 'red_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
@@ -1438,10 +1529,6 @@ router.post('/coupons/redeem', requireAuth, async (req: AuthRequest, res: Respon
         numericAmount,
         purchaseVerified,
         notes || 'Verified at partner cashier terminal']);
-
-      await tx.execute(`
-        UPDATE coupons SET actual_redemptions = actual_redemptions + 1 WHERE id = ?
-      `, [coupon.id]);
 
       if (coupon.partner_id) {
         await logPartnerAudit(coupon.partner_id, userId, req.user!.full_name, 'COUPON_REDEEMED', 'coupon_redemption', redemptionId, {
@@ -1600,6 +1687,7 @@ router.get('/admin/overview', requireAuth, async (req: AuthRequest, res: Respons
         (SELECT COUNT(*) FROM coupons WHERE partner_id = p.id AND approval_status = 'Submitted') as pending_campaigns_count
       FROM partner_accounts p
       WHERE 1=1
+        AND ${getPartnersExclusionSql('p')}
     `;
     const params: any[] = [];
     if (status && status !== 'all') {
@@ -1628,6 +1716,8 @@ router.get('/admin/overview', requireAuth, async (req: AuthRequest, res: Respons
       JOIN venues v ON c.venue_id = v.id
       LEFT JOIN partner_accounts p ON c.partner_id = p.id
       WHERE c.approval_status IN ('Submitted', 'Draft')
+        AND ${getCouponsExclusionSql('c')}
+        AND (p.id IS NULL OR (${getPartnersExclusionSql('p')}))
       ORDER BY c.created_at DESC
     `);
 
@@ -1636,6 +1726,7 @@ router.get('/admin/overview', requireAuth, async (req: AuthRequest, res: Respons
       FROM partner_collaborations pc
       JOIN partner_accounts p ON pc.partner_id = p.id
       JOIN venues v ON pc.venue_id = v.id
+      WHERE ${getPartnersExclusionSql('p')}
       ORDER BY pc.updated_at DESC
     `);
 
@@ -1649,7 +1740,7 @@ router.get('/admin/overview', requireAuth, async (req: AuthRequest, res: Respons
       publicProposals,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to load partners directory');
   }
 });
 
@@ -1678,7 +1769,7 @@ router.get('/admin/:partnerId/details', requireAuth, async (req: AuthRequest, re
       auditLogs,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to load partner details');
   }
 });
 
@@ -1738,7 +1829,7 @@ router.post('/admin/:partnerId/verify', requireAuth, async (req: AuthRequest, re
     const updated = await adapter.queryOne('SELECT * FROM partner_accounts WHERE id = ?', [partnerId]);
     return res.json({ success: true, partner: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to update partner verification status');
   }
 });
 
@@ -1838,7 +1929,7 @@ router.post('/admin/collaborations', requireAuth, async (req: AuthRequest, res: 
     const collaboration = await adapter.queryOne('SELECT * FROM partner_collaborations WHERE id = ?', [collabId]);
     return res.status(201).json({ success: true, collaboration });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to create collaboration proposal');
   }
 });
 
@@ -1926,7 +2017,7 @@ router.post('/admin/collaborations/:collabId/confirm', requireAuth, async (req: 
     const updated = await adapter.queryOne('SELECT * FROM partner_collaborations WHERE id = ?', [collabId]);
     return res.json({ success: true, collaboration: updated, eventId });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to convert collaboration to event');
   }
 });
 
@@ -1970,7 +2061,7 @@ router.post('/admin/campaigns/:campaignId/review', requireAuth, async (req: Auth
     const updated = await adapter.queryOne('SELECT * FROM coupons WHERE id = ?', [campaignId]);
     return res.json({ success: true, campaign: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Failed to review campaign');
   }
 });
 

@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { StroomLogo } from '../common/StroomLogo';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { generateQrDataUrl, downloadEventPassPng } from '../../utils/qrPassUtils';
+import { useDialogA11y } from '../../hooks/useDialogA11y';
 import {
   X,
   CheckCircle2,
@@ -63,6 +65,25 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
     qrToken: string;
     status: string;
   } | null>(null);
+  const [qrImageUrl, setQrImageUrl] = useState<string>('');
+  const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogA11y(isOpen && Boolean(event), dialogRef, () => {
+    setIsSuccess(false);
+    setErrorMessage(null);
+    onClose();
+  });
+
+  useEffect(() => {
+    if (passData?.qrToken || passData?.passCode) {
+      generateQrDataUrl(passData.qrToken || passData.passCode, 180)
+        .then(setQrImageUrl)
+        .catch(() => setQrImageUrl(''));
+    } else {
+      setQrImageUrl('');
+    }
+  }, [passData]);
 
   useEffect(() => {
     if (user) {
@@ -101,8 +122,9 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         setPassData({
           passCode: res.registration.pass_code,
           qrToken: res.registration.qr_token,
-          status: res.registration.status,
+          status: res.registration.checkin_status || res.registration.status || 'confirmed',
         });
+        setDownloadStatus(null);
         setIsSuccess(true);
         if (onRegistrationSuccess) {
           onRegistrationSuccess();
@@ -124,26 +146,37 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-xl bg-stroom-ivory rounded-3xl border border-stroom-orange/20 shadow-2xl overflow-hidden">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reg-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm animate-fade-in"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="relative w-full max-w-xl bg-stroom-ivory rounded-3xl border border-stroom-orange/20 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+      >
         {/* Header Ribbon */}
-        <div className="bg-gradient-to-r from-stroom-black via-stroom-charcoal to-stroom-black p-6 text-white relative">
+        <div className="bg-gradient-to-r from-stroom-black via-stroom-charcoal to-stroom-black p-6 text-white relative shrink-0">
           <button
+            type="button"
+            aria-label="Close Event Registration modal"
             onClick={handleReset}
             className="absolute top-5 right-5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 pr-10">
             <StroomLogo variant="light" size="sm" showSubtitle={false} />
             <div className="h-5 w-px bg-white/20" />
-            <span className="text-xs font-bold uppercase tracking-wider text-stroom-orange">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-stroom-orange">
               Official STROOM Event Pass
             </span>
           </div>
-          <h3 className="text-xl font-extrabold mt-3 text-white">
+          <h2 id="reg-modal-title" className="text-xl font-extrabold mt-3 text-white pr-8">
             {event.title}
-          </h3>
+          </h2>
           <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-stroom-cream/80">
             <span className="flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5 text-stroom-orange" /> {event.date} • {event.time}
@@ -155,7 +188,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="p-6">
+        <div className="p-6 overflow-y-auto">
           {errorMessage && (
             <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -191,12 +224,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
           ) : !isSuccess ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                <label htmlFor="reg-full-name" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                   Full Name
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                   <input
+                    id="reg-full-name"
                     type="text"
                     required
                     value={formData.name}
@@ -208,12 +242,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="reg-email" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Email Address
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="reg-email"
                       type="email"
                       required
                       value={formData.email}
@@ -224,12 +259,13 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                  <label htmlFor="reg-phone" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                     Phone / WhatsApp
                   </label>
                   <div className="relative">
                     <Phone className="w-4 h-4 text-stroom-orange absolute left-3 top-3.5" />
                     <input
+                      id="reg-phone"
                       type="tel"
                       required
                       value={formData.phone}
@@ -241,7 +277,7 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
+                <label htmlFor="reg-role" className="block text-xs font-bold text-stroom-charcoal uppercase tracking-wider mb-1">
                   How do you want to participate?
                 </label>
                 <select
@@ -322,17 +358,47 @@ export const RegistrationModal: React.FC<RegistrationModalProps> = ({
                 </div>
 
                 {/* QR Code Container */}
-                <div className="w-36 h-36 mx-auto bg-stroom-ivory border-2 border-stroom-charcoal rounded-2xl flex flex-col items-center justify-center p-3 shadow-inner">
-                  <QrCode className="w-24 h-24 text-stroom-black" />
+                <div className="w-40 h-40 mx-auto bg-stroom-ivory border-2 border-stroom-charcoal rounded-2xl flex flex-col items-center justify-center p-2.5 shadow-inner">
+                  {qrImageUrl ? (
+                    <img
+                      src={qrImageUrl}
+                      alt={`Entry QR Pass ${passData?.passCode || ''}`}
+                      className="w-28 h-28 object-contain rounded"
+                    />
+                  ) : (
+                    <QrCode className="w-24 h-24 text-stroom-black" />
+                  )}
                   <span className="text-[9px] font-mono font-bold tracking-widest text-stroom-charcoal mt-1">
                     {passData?.passCode}
                   </span>
                 </div>
               </div>
 
+              {downloadStatus && (
+                <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  {downloadStatus}
+                </p>
+              )}
+
               <div className="flex items-center gap-3">
                 <button
-                  onClick={() => alert(`Official STROOM pass (${passData?.passCode}) saved to device and WhatsApp!`)}
+                  type="button"
+                  onClick={async () => {
+                    if (!passData) return;
+                    const ok = await downloadEventPassPng({
+                      passCode: passData.passCode,
+                      qrToken: passData.qrToken,
+                      eventTitle: event.title,
+                      eventDate: event.date,
+                      eventTime: event.time,
+                      city: event.city,
+                      venue: event.venue,
+                      attendeeName: formData.name,
+                    });
+                    if (ok) {
+                      setDownloadStatus(`Pass ${passData.passCode} PNG downloaded to your device.`);
+                    }
+                  }}
                   className="flex-1 py-3 rounded-xl bg-stroom-charcoal text-white font-bold text-xs hover:bg-stroom-black transition-colors flex items-center justify-center gap-2"
                 >
                   <Download className="w-4 h-4 text-stroom-orange" />

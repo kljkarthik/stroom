@@ -12,9 +12,20 @@ import {
 import { recordAuditLog } from '../services/auditService';
 import { createNotification, evaluateUserAchievements, logActivity } from '../services/memberService';
 import { notifyPartner } from '../services/partnerService';
-import { validateSafeMediaUrl } from '../services/securityService';
+import { validateSafeMediaUrl, sendSafeServerError } from '../services/securityService';
 import { config } from '../config/env';
 import { d1BridgeClient } from '../services/d1BridgeClient';
+import {
+  getEventsExclusionSql,
+  getUsersExclusionSql,
+  getCommunitiesExclusionSql,
+  getVenuesExclusionSql,
+  getPartnersExclusionSql,
+  getCouponsExclusionSql,
+  isTestEvent,
+  isTestUser,
+  repairCommunityImageUrl,
+} from '../services/productionSafetyFilter';
 
 const router = Router();
 
@@ -51,27 +62,52 @@ router.get('/global-search', requirePermission('overview.view'), async (req: Aut
 
     const members = hasPermission(role, 'members.view')
       ? await adapter.query(`
-          SELECT id, full_name, member_id, role, city
-          FROM users
-          WHERE full_name LIKE ? OR email LIKE ? OR member_id LIKE ?
+          SELECT u.id, u.full_name, u.member_id, u.role, u.city
+          FROM users u
+          WHERE (u.full_name LIKE ? OR u.email LIKE ? OR u.member_id LIKE ?)
+            AND ${getUsersExclusionSql('u')}
           LIMIT 6
         `, [like, like, like])
       : [];
 
     const events = hasPermission(role, 'events.view')
-      ? await adapter.query(`SELECT id, title, category, status, event_date FROM events WHERE title LIKE ? OR category LIKE ? LIMIT 6`, [like, like])
+      ? await adapter.query(`
+          SELECT e.id, e.title, e.category, e.status, e.event_date
+          FROM events e
+          WHERE (e.title LIKE ? OR e.category LIKE ?)
+            AND ${getEventsExclusionSql('e')}
+          LIMIT 6
+        `, [like, like])
       : [];
 
     const communities = hasPermission(role, 'communities.manage')
-      ? await adapter.query(`SELECT id, name, category, status FROM communities WHERE name LIKE ? OR category LIKE ? LIMIT 6`, [like, like])
+      ? await adapter.query(`
+          SELECT comm.id, comm.name, comm.category, comm.status
+          FROM communities comm
+          WHERE (comm.name LIKE ? OR comm.category LIKE ?)
+            AND ${getCommunitiesExclusionSql('comm')}
+          LIMIT 6
+        `, [like, like])
       : [];
 
     const partners = hasPermission(role, 'partners.verify')
-      ? await adapter.query(`SELECT id, business_name, city, verification_status FROM partner_accounts WHERE business_name LIKE ? OR contact_email LIKE ? LIMIT 6`, [like, like])
+      ? await adapter.query(`
+          SELECT p.id, p.business_name, p.city, p.verification_status
+          FROM partner_accounts p
+          WHERE (p.business_name LIKE ? OR p.contact_email LIKE ?)
+            AND ${getPartnersExclusionSql('p')}
+          LIMIT 6
+        `, [like, like])
       : [];
 
     const venues = hasPermission(role, 'venues.manage')
-      ? await adapter.query(`SELECT id, name, area, is_verified FROM venues WHERE name LIKE ? OR area LIKE ? LIMIT 6`, [like, like])
+      ? await adapter.query(`
+          SELECT v.id, v.name, v.area, v.is_verified
+          FROM venues v
+          WHERE (v.name LIKE ? OR v.area LIKE ?)
+            AND ${getVenuesExclusionSql('v')}
+          LIMIT 6
+        `, [like, like])
       : [];
 
     return res.json({
@@ -79,7 +115,7 @@ router.get('/global-search', requirePermission('overview.view'), async (req: Aut
       results: { members, events, communities, partners, venues },
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -90,33 +126,34 @@ router.get('/global-search', requirePermission('overview.view'), async (req: Aut
 router.get('/dashboard-overview', requirePermission('overview.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const totalMembers = (await adapter.queryOne('SELECT COUNT(*) as c FROM users') as any).c;
-    // Active members explicitly defined: users updated or registered in last 30 days or participating in events/communities
+    const totalMembers = (await adapter.queryOne(`SELECT COUNT(*) as c FROM users u WHERE COALESCE(u.account_status, 'active') = 'active' AND ${getUsersExclusionSql('u')}`) as any).c;
+    // Active members explicitly defined: genuine users updated or registered in last 30 days or participating in events/communities
     const activeMembers30d = (await adapter.queryOne(`
       SELECT COUNT(DISTINCT id) as c FROM (
-        SELECT id FROM users WHERE account_status = 'active' AND datetime(updated_at) >= datetime('now', '-30 days')
+        SELECT u.id FROM users u WHERE u.account_status = 'active' AND datetime(u.updated_at) >= datetime('now', '-30 days') AND ${getUsersExclusionSql('u')}
         UNION
-        SELECT user_id as id FROM event_registrations WHERE datetime(created_at) >= datetime('now', '-30 days')
+        SELECT r.user_id as id FROM event_registrations r JOIN users u ON r.user_id = u.id JOIN events e ON r.event_id = e.id WHERE datetime(r.created_at) >= datetime('now', '-30 days') AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}
         UNION
-        SELECT user_id as id FROM activity_logs WHERE datetime(created_at) >= datetime('now', '-30 days')
-      )
+        SELECT a.user_id as id FROM activity_logs a JOIN users u ON a.user_id = u.id WHERE datetime(a.created_at) >= datetime('now', '-30 days') AND ${getUsersExclusionSql('u')}
+      ) AS active_members_union
     `) as any).c;
 
-    const totalEvents = (await adapter.queryOne('SELECT COUNT(*) as c FROM events WHERE COALESCE(is_archived, 0) = 0') as any).c;
-    const upcomingEventsCount = (await adapter.queryOne("SELECT COUNT(*) as c FROM events WHERE status IN ('published', 'live', 'Scheduled') AND COALESCE(is_archived, 0) = 0") as any).c;
-    const completedEventsCount = (await adapter.queryOne("SELECT COUNT(*) as c FROM events WHERE status = 'completed'") as any).c;
-    const totalRegistrations = (await adapter.queryOne("SELECT COUNT(*) as c FROM event_registrations WHERE checkin_status != 'cancelled'") as any).c;
-    const totalVerifiedAttendance = (await adapter.queryOne("SELECT COUNT(*) as c FROM event_registrations WHERE checkin_status = 'checked_in'") as any).c;
-    const totalCommunities = (await adapter.queryOne("SELECT COUNT(*) as c FROM communities WHERE COALESCE(status, 'published') != 'archived'") as any).c;
-    const verifiedPartners = (await adapter.queryOne("SELECT COUNT(*) as c FROM partner_accounts WHERE verification_status = 'Verified'") as any).c;
-    const pendingPartnersCount = (await adapter.queryOne("SELECT COUNT(*) as c FROM partner_accounts WHERE verification_status IN ('Submitted', 'Under Review')") as any).c;
-    const activeVenues = (await adapter.queryOne('SELECT COUNT(*) as c FROM venues WHERE is_verified = 1') as any).c;
+    const totalEvents = (await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}`) as any).c;
+    const upcomingEventsCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE e.status IN ('published', 'live', 'Scheduled') AND COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}`) as any).c;
+    const completedEventsCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE e.status = 'completed' AND ${getEventsExclusionSql('e')}`) as any).c;
+    const totalRegistrations = (await adapter.queryOne(`SELECT COUNT(*) as c FROM event_registrations r JOIN events e ON r.event_id = e.id JOIN users u ON r.user_id = u.id WHERE r.checkin_status != 'cancelled' AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}`) as any).c;
+    const totalVerifiedAttendance = (await adapter.queryOne(`SELECT COUNT(*) as c FROM event_registrations r JOIN events e ON r.event_id = e.id JOIN users u ON r.user_id = u.id WHERE r.checkin_status = 'checked_in' AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}`) as any).c;
+    const totalCommunities = (await adapter.queryOne(`SELECT COUNT(*) as c FROM communities comm WHERE COALESCE(comm.status, 'published') != 'archived' AND ${getCommunitiesExclusionSql('comm')}`) as any).c;
+    const verifiedPartners = (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status = 'Verified' AND ${getPartnersExclusionSql('p')}`) as any).c;
+    const pendingPartnersCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status IN ('Submitted', 'Under Review') AND ${getPartnersExclusionSql('p')}`) as any).c;
+    const activeVenues = (await adapter.queryOne(`SELECT COUNT(*) as c FROM venues v WHERE v.is_verified = 1 AND ${getVenuesExclusionSql('v')}`) as any).c;
 
     const recentRegistrations = await adapter.query(`
       SELECT r.id, r.pass_code, r.checkin_status, r.created_at, u.full_name as member_name, e.title as event_title
       FROM event_registrations r
       JOIN users u ON r.user_id = u.id
       JOIN events e ON r.event_id = e.id
+      WHERE ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}
       ORDER BY r.created_at DESC
       LIMIT 6
     `);
@@ -125,16 +162,19 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
       SELECT e.id, e.title, e.category, e.status, e.event_date, c.name as city_name, e.created_at
       FROM events e
       JOIN cities c ON e.city_id = c.id
+      WHERE ${getEventsExclusionSql('e')}
       ORDER BY e.created_at DESC
       LIMIT 5
     `);
 
     const upcomingEvents = await adapter.query(`
-      SELECT e.id, e.title, e.event_date, e.event_time, e.seats_total, e.seats_booked, e.status, c.name as city_name, v.name as venue_name
+      SELECT e.id, e.title, e.event_date, e.event_time, e.seats_total,
+        (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status != 'cancelled' AND ${getUsersExclusionSql('u')}) as seats_booked,
+        e.status, c.name as city_name, v.name as venue_name
       FROM events e
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
-      WHERE e.status IN ('published', 'live')
+      WHERE e.status IN ('published', 'live') AND ${getEventsExclusionSql('e')}
       ORDER BY e.is_flagship DESC, e.created_at DESC
       LIMIT 5
     `);
@@ -144,15 +184,16 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
       FROM event_registrations r
       JOIN users u ON r.user_id = u.id
       JOIN events e ON r.event_id = e.id
-      WHERE r.checkin_status = 'checked_in'
+      WHERE r.checkin_status = 'checked_in' AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}
       ORDER BY r.checked_in_at DESC
       LIMIT 6
     `);
 
     const partnerApplications = await adapter.query(`
-      SELECT id, business_name, city, category, verification_status, created_at
-      FROM partner_accounts
-      ORDER BY verification_status = 'Submitted' DESC, created_at DESC
+      SELECT p.id, p.business_name, p.city, p.category, p.verification_status, p.created_at
+      FROM partner_accounts p
+      WHERE ${getPartnersExclusionSql('p')}
+      ORDER BY p.verification_status = 'Submitted' DESC, p.created_at DESC
       LIMIT 5
     `);
 
@@ -160,13 +201,13 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
       SELECT pc.id, pc.event_name, pc.status, pc.proposed_date, p.business_name as partner_name
       FROM partner_collaborations pc
       JOIN partner_accounts p ON pc.partner_id = p.id
-      WHERE pc.status IN ('Proposal Sent', 'Approved', 'Negotiation')
+      WHERE pc.status IN ('Proposal Sent', 'Approved', 'Negotiation') AND ${getPartnersExclusionSql('p')}
       ORDER BY pc.updated_at DESC
       LIMIT 5
     `);
 
     const reportedPostsCount = (await adapter.queryOne("SELECT COUNT(*) as c FROM community_posts WHERE status IN ('Reported', 'Pending')") as any).c;
-    const pendingCampaignsCount = (await adapter.queryOne("SELECT COUNT(*) as c FROM coupons WHERE approval_status = 'Submitted'") as any).c;
+    const pendingCampaignsCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM coupons cp WHERE cp.approval_status = 'Submitted' AND ${getCouponsExclusionSql('cp')}`) as any).c;
 
     const systemAlerts: { severity: string; title: string; detail: string; targetSection: string }[] = [];
     if (pendingPartnersCount > 0) {
@@ -221,7 +262,7 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
       },
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -286,8 +327,9 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
     }
 
     const withPercent = <T extends { count: number }>(rows: T[]) => {
-      const total = rows.reduce((s, r) => s + (r.count || 0), 0);
-      return rows.map((r) => ({
+      const normalized = rows.map((r) => ({ ...r, count: Number(r.count) || 0 }));
+      const total = normalized.reduce((s, r) => s + r.count, 0);
+      return normalized.map((r) => ({
         ...r,
         percentage: total > 0 ? Math.round((r.count / total) * 1000) / 10 : 0,
       }));
@@ -298,6 +340,7 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
       SELECT e.category, COUNT(*) as count
       FROM events e
       WHERE COALESCE(e.is_archived, 0) = 0
+        AND ${getEventsExclusionSql('e')}
         AND date(e.created_at) BETWEEN date(?) AND date(?)
       GROUP BY e.category
       ORDER BY count DESC
@@ -317,8 +360,9 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
       FROM events e
       JOIN cities c ON e.city_id = c.id
       WHERE COALESCE(e.is_archived, 0) = 0
+        AND ${getEventsExclusionSql('e')}
         AND date(e.created_at) BETWEEN date(?) AND date(?)
-      GROUP BY c.id
+      GROUP BY c.id, c.name
       ORDER BY count DESC
     `, [fromDate, toDate]) as { id: string; name: string; count: number }[];
     const eventCityDistribution = withPercent(rawCities);
@@ -327,7 +371,11 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
     const rawRegStatus = await adapter.query(`
       SELECT r.checkin_status as status, COUNT(*) as count
       FROM event_registrations r
+      JOIN events e ON r.event_id = e.id
+      JOIN users u ON r.user_id = u.id
       WHERE date(r.created_at) BETWEEN date(?) AND date(?)
+        AND ${getEventsExclusionSql('e')}
+        AND ${getUsersExclusionSql('u')}
       GROUP BY r.checkin_status
       ORDER BY count DESC
     `, [fromDate, toDate]) as { status: string; count: number }[];
@@ -348,10 +396,11 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
 
     // PIE D: Partner Status Distribution
     const rawPartnerStatus = await adapter.query(`
-      SELECT verification_status as name, COUNT(*) as count
-      FROM partner_accounts
-      WHERE date(created_at) BETWEEN date(?) AND date(?)
-      GROUP BY verification_status
+      SELECT p.verification_status as name, COUNT(*) as count
+      FROM partner_accounts p
+      WHERE date(p.created_at) BETWEEN date(?) AND date(?)
+        AND ${getPartnersExclusionSql('p')}
+      GROUP BY p.verification_status
       ORDER BY count DESC
     `, [fromDate, toDate]) as { name: string; count: number }[];
     const partnerStatusDistribution = withPercent(rawPartnerStatus);
@@ -359,125 +408,162 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
     const bucketExpr = (col: string) => (groupByMonth ? `strftime('%Y-%m', ${col})` : `date(${col})`);
 
     // BAR A: Event Growth over time
-    const eventGrowth = await adapter.query(`
-      SELECT ${bucketExpr('created_at')} as period, COUNT(*) as count
-      FROM events
-      WHERE date(created_at) BETWEEN date(?) AND date(?)
+    const eventGrowthRaw = await adapter.query(`
+      SELECT ${bucketExpr('e.created_at')} as period, COUNT(*) as count
+      FROM events e
+      WHERE date(e.created_at) BETWEEN date(?) AND date(?)
+        AND ${getEventsExclusionSql('e')}
       GROUP BY period
       ORDER BY period ASC
-    `, [fromDate, toDate]) as { period: string; count: number }[];
+    `, [fromDate, toDate]) as { period: any; count: any }[];
+    const eventGrowth = eventGrowthRaw.map((r) => ({
+      period: r.period instanceof Date ? r.period.toISOString().slice(0, 10) : String(r.period ?? ''),
+      count: Number(r.count) || 0,
+    }));
 
     // BAR B: Member Growth over time
-    const memberGrowth = await adapter.query(`
-      SELECT ${bucketExpr('created_at')} as period, COUNT(*) as count
-      FROM users
-      WHERE date(created_at) BETWEEN date(?) AND date(?)
+    const memberGrowthRaw = await adapter.query(`
+      SELECT ${bucketExpr('u.created_at')} as period, COUNT(*) as count
+      FROM users u
+      WHERE date(u.created_at) BETWEEN date(?) AND date(?)
+        AND ${getUsersExclusionSql('u')}
       GROUP BY period
       ORDER BY period ASC
-    `, [fromDate, toDate]) as { period: string; count: number }[];
+    `, [fromDate, toDate]) as { period: any; count: any }[];
+    const memberGrowth = memberGrowthRaw.map((r) => ({
+      period: r.period instanceof Date ? r.period.toISOString().slice(0, 10) : String(r.period ?? ''),
+      count: Number(r.count) || 0,
+    }));
 
     // BAR C: City-wise Event Comparison
-    const cityEventComparison = await adapter.query(`
+    const cityEventComparisonRaw = await adapter.query(`
       SELECT
         c.name as city,
         COUNT(DISTINCT CASE WHEN COALESCE(e.is_archived, 0) = 0 AND date(e.created_at) BETWEEN date(?) AND date(?) THEN e.id END) as events,
         COUNT(DISTINCT CASE WHEN r.checkin_status != 'cancelled' AND date(r.created_at) BETWEEN date(?) AND date(?) THEN r.id END) as registrations,
         COUNT(DISTINCT CASE WHEN r.checkin_status = 'checked_in' AND date(r.created_at) BETWEEN date(?) AND date(?) THEN r.id END) as checkins
       FROM cities c
-      LEFT JOIN events e ON e.city_id = c.id
+      LEFT JOIN events e ON e.city_id = c.id AND ${getEventsExclusionSql('e')}
       LEFT JOIN event_registrations r ON r.event_id = e.id
-      GROUP BY c.id
+      LEFT JOIN users u ON r.user_id = u.id AND ${getUsersExclusionSql('u')}
+      GROUP BY c.id, c.name
       ORDER BY events DESC, registrations DESC
-    `, [fromDate, toDate, fromDate, toDate, fromDate, toDate]);
+    `, [fromDate, toDate, fromDate, toDate, fromDate, toDate]) as any[];
+    const cityEventComparison = cityEventComparisonRaw.map((c) => ({
+      city: c.city,
+      events: Number(c.events) || 0,
+      registrations: Number(c.registrations) || 0,
+      checkins: Number(c.checkins) || 0,
+    }));
 
     // BAR D: Event Attendance Comparison (Registrations vs Verified Check-ins)
     const attendanceComparison = await adapter.query(`
       SELECT
         e.id,
-        e.title as eventTitle,
-        c.name as cityName,
+        e.title as "eventTitle",
+        c.name as "cityName",
         COUNT(CASE WHEN r.checkin_status != 'cancelled' AND date(r.created_at) BETWEEN date(?) AND date(?) THEN 1 END) as registrations,
-        COUNT(CASE WHEN r.checkin_status = 'checked_in' AND date(r.created_at) BETWEEN date(?) AND date(?) THEN 1 END) as checkedIn
+        COUNT(CASE WHEN r.checkin_status = 'checked_in' AND date(r.created_at) BETWEEN date(?) AND date(?) THEN 1 END) as "checkedIn"
       FROM events e
       JOIN cities c ON e.city_id = c.id
       LEFT JOIN event_registrations r ON r.event_id = e.id
-      WHERE COALESCE(e.is_archived, 0) = 0
-      GROUP BY e.id
-      HAVING registrations > 0 OR checkedIn > 0
-      ORDER BY registrations DESC, checkedIn DESC
+      LEFT JOIN users u ON r.user_id = u.id AND ${getUsersExclusionSql('u')}
+      WHERE COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}
+      GROUP BY e.id, e.title, c.name
+      HAVING COUNT(CASE WHEN r.checkin_status != 'cancelled' AND date(r.created_at) BETWEEN date(?) AND date(?) THEN 1 END) > 0
+          OR COUNT(CASE WHEN r.checkin_status = 'checked_in' AND date(r.created_at) BETWEEN date(?) AND date(?) THEN 1 END) > 0
+      ORDER BY registrations DESC, "checkedIn" DESC
       LIMIT 8
-    `, [fromDate, toDate, fromDate, toDate]) as any[];
+    `, [fromDate, toDate, fromDate, toDate, fromDate, toDate, fromDate, toDate]) as any[];
 
-    const attendanceFormatted = attendanceComparison.map((row) => ({
-      ...row,
-      shortTitle: row.eventTitle.length > 22 ? row.eventTitle.slice(0, 20) + '…' : row.eventTitle,
-      pendingArrival: Math.max(0, (row.registrations || 0) - (row.checkedIn || 0)),
-    }));
+    const attendanceFormatted = attendanceComparison.map((row) => {
+      const title = String(row.eventTitle ?? row.eventtitle ?? '');
+      const regs = Number(row.registrations) || 0;
+      const checked = Number(row.checkedIn ?? row.checkedin) || 0;
+      return {
+        ...row,
+        eventTitle: title,
+        cityName: String(row.cityName ?? row.cityname ?? ''),
+        registrations: regs,
+        checkedIn: checked,
+        shortTitle: title.length > 22 ? title.slice(0, 20) + '…' : title,
+        pendingArrival: Math.max(0, regs - checked),
+      };
+    });
 
     // BAR E: Partner Performance (Verified/Active Partners, Venues, Hosted Events, Real Coupon Redemptions)
     const partnerPerformance = await adapter.query(`
       SELECT
         p.id,
-        p.business_name as partnerName,
+        p.business_name as "partnerName",
         p.city,
         p.verification_status as status,
-        (SELECT COUNT(*) FROM venues v WHERE v.partner_id = p.id) as venuesCount,
+        (SELECT COUNT(*) FROM venues v WHERE v.partner_id = p.id AND ${getVenuesExclusionSql('v')}) as "venuesCount",
         (SELECT COUNT(DISTINCT e.id)
          FROM events e
          JOIN venues v2 ON e.venue_id = v2.id
-         WHERE v2.partner_id = p.id AND COALESCE(e.is_archived, 0) = 0 AND date(e.created_at) BETWEEN date(?) AND date(?)
-        ) as hostedEvents,
+         WHERE v2.partner_id = p.id AND COALESCE(e.is_archived, 0) = 0 AND date(e.created_at) BETWEEN date(?) AND date(?) AND ${getEventsExclusionSql('e')}
+        ) as "hostedEvents",
         (SELECT COUNT(*)
          FROM coupon_redemptions cr
          JOIN coupons cp ON cr.coupon_id = cp.id
-         WHERE cp.partner_id = p.id AND date(cr.redeemed_at) BETWEEN date(?) AND date(?)
-        ) as couponRedemptions
+         WHERE cp.partner_id = p.id AND date(cr.redeemed_at) BETWEEN date(?) AND date(?) AND ${getCouponsExclusionSql('cp')}
+        ) as "couponRedemptions"
       FROM partner_accounts p
-      WHERE p.verification_status IN ('Verified', 'Submitted', 'Under Review')
-      ORDER BY couponRedemptions DESC, hostedEvents DESC, venuesCount DESC
+      WHERE p.verification_status IN ('Verified', 'Submitted', 'Under Review') AND ${getPartnersExclusionSql('p')}
+      ORDER BY "couponRedemptions" DESC, "hostedEvents" DESC, "venuesCount" DESC
       LIMIT 8
     `, [fromDate, toDate, fromDate, toDate]) as any[];
 
     // LINE CHART: Merged Platform Activity Over Time
     const regSeries = await adapter.query(`
-      SELECT ${bucketExpr('created_at')} as period,
-        COUNT(CASE WHEN checkin_status != 'cancelled' THEN 1 END) as registrations,
-        COUNT(CASE WHEN checkin_status = 'checked_in' THEN 1 END) as checkins
-      FROM event_registrations
-      WHERE date(created_at) BETWEEN date(?) AND date(?)
+      SELECT ${bucketExpr('r.created_at')} as period,
+        COUNT(CASE WHEN r.checkin_status != 'cancelled' THEN 1 END) as registrations,
+        COUNT(CASE WHEN r.checkin_status = 'checked_in' THEN 1 END) as checkins
+      FROM event_registrations r
+      JOIN events e ON r.event_id = e.id
+      JOIN users u ON r.user_id = u.id
+      WHERE date(r.created_at) BETWEEN date(?) AND date(?)
+        AND ${getEventsExclusionSql('e')}
+        AND ${getUsersExclusionSql('u')}
       GROUP BY period
     `, [fromDate, toDate]) as { period: string; registrations: number; checkins: number }[];
 
     const publishedSeries = await adapter.query(`
-      SELECT ${bucketExpr('created_at')} as period, COUNT(*) as eventsPublished
-      FROM events
-      WHERE status IN ('published', 'live', 'completed') AND date(created_at) BETWEEN date(?) AND date(?)
+      SELECT ${bucketExpr('e.created_at')} as period, COUNT(*) as "eventsPublished"
+      FROM events e
+      WHERE e.status IN ('published', 'live', 'completed')
+        AND ${getEventsExclusionSql('e')}
+        AND date(e.created_at) BETWEEN date(?) AND date(?)
       GROUP BY period
     `, [fromDate, toDate]) as { period: string; eventsPublished: number }[];
 
     const timelineMap = new Map<string, { period: string; newMembers: number; registrations: number; checkins: number; eventsPublished: number }>();
-    const ensureBucket = (period: string) => {
+    const normalizePeriod = (p: any): string =>
+      p instanceof Date ? p.toISOString().slice(0, 10) : String(p ?? '');
+    const ensureBucket = (rawPeriod: any) => {
+      const period = normalizePeriod(rawPeriod);
       if (!timelineMap.has(period)) {
         timelineMap.set(period, { period, newMembers: 0, registrations: 0, checkins: 0, eventsPublished: 0 });
       }
       return timelineMap.get(period)!;
     };
-    for (const m of memberGrowth) ensureBucket(m.period).newMembers = m.count;
+    for (const m of memberGrowth) ensureBucket(m.period).newMembers = Number(m.count) || 0;
     for (const r of regSeries) {
       const b = ensureBucket(r.period);
-      b.registrations = r.registrations;
-      b.checkins = r.checkins;
+      b.registrations = Number(r.registrations) || 0;
+      b.checkins = Number(r.checkins) || 0;
     }
-    for (const p of publishedSeries) ensureBucket(p.period).eventsPublished = p.eventsPublished;
+    for (const p of publishedSeries) ensureBucket(p.period).eventsPublished = Number((p as any).eventsPublished ?? (p as any).eventspublished) || 0;
 
     const activityTimeline = Array.from(timelineMap.values()).sort((a, b) => a.period.localeCompare(b.period));
 
     const filteredSummary = {
-      eventsCreated: eventGrowth.reduce((s, r) => s + r.count, 0),
-      newMembers: memberGrowth.reduce((s, r) => s + r.count, 0),
-      registrations: regSeries.reduce((s, r) => s + r.registrations, 0),
-      verifiedCheckins: regSeries.reduce((s, r) => s + r.checkins, 0),
-      activePartners: (await adapter.queryOne("SELECT COUNT(*) as c FROM partner_accounts WHERE verification_status = 'Verified'") as any).c,
+      eventsCreated: eventGrowth.reduce((s, r) => s + Number(r.count || 0), 0),
+      newMembers: memberGrowth.reduce((s, r) => s + Number(r.count || 0), 0),
+      registrations: regSeries.reduce((s, r) => s + Number(r.registrations || 0), 0),
+      verifiedCheckins: regSeries.reduce((s, r) => s + Number(r.checkins || 0), 0),
+      activePartners: Number((await adapter.queryOne("SELECT COUNT(*) as c FROM partner_accounts WHERE verification_status = 'Verified'") as any)?.c || 0),
     };
 
     return res.json({
@@ -493,15 +579,22 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
         memberGrowth,
         cityEventComparison,
         attendanceComparison: attendanceFormatted,
-        partnerPerformance: partnerPerformance.map((p) => ({
-          ...p,
-          shortName: p.partnerName.length > 18 ? p.partnerName.slice(0, 16) + '…' : p.partnerName,
-        })),
+        partnerPerformance: partnerPerformance.map((p) => {
+          const pname = String(p.partnerName ?? p.partnername ?? '');
+          return {
+            ...p,
+            partnerName: pname,
+            venuesCount: Number(p.venuesCount ?? p.venuescount) || 0,
+            hostedEvents: Number(p.hostedEvents ?? p.hostedevents) || 0,
+            couponRedemptions: Number(p.couponRedemptions ?? p.couponredemptions) || 0,
+            shortName: pname.length > 18 ? pname.slice(0, 16) + '…' : pname,
+          };
+        }),
         activityTimeline,
       },
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -512,7 +605,8 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
 router.get('/events', requirePermission('events.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const { status, city_id, search } = req.query as Record<string, string>;
+    const { status, city_id, search, include_test } = req.query as Record<string, string>;
+    const allowTest = include_test === 'true';
     let query = `
       SELECT
         e.*,
@@ -525,6 +619,7 @@ router.get('/events', requirePermission('events.view'), async (req: AuthRequest,
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
       WHERE 1=1
+        ${allowTest ? '' : `AND ${getEventsExclusionSql('e')}`}
     `;
     const params: any[] = [];
     if (status && status !== 'all') {
@@ -554,7 +649,7 @@ router.get('/events', requirePermission('events.view'), async (req: AuthRequest,
 
     return res.json({ success: true, events });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -636,7 +731,7 @@ router.post('/events', requirePermission('events.create'), async (req: AuthReque
 
     return res.status(201).json({ success: true, event: created });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -645,7 +740,7 @@ router.put('/events/:id', requirePermission('events.edit'), async (req: AuthRequ
     const adapter = getDatabaseAdapter();
     const { id } = req.params;
     const existing = await adapter.queryOne('SELECT * FROM events WHERE id = ?', [id]) as any;
-    if (!existing) return res.status(404).json({ error: 'Event not found' });
+    if (!existing || isTestEvent(existing)) return res.status(404).json({ error: 'Event not found' });
 
     const {
       title,
@@ -737,7 +832,7 @@ router.put('/events/:id', requirePermission('events.edit'), async (req: AuthRequ
 
     return res.json({ success: true, event: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -746,7 +841,7 @@ router.post('/events/:id/duplicate', requirePermission('events.create'), async (
     const adapter = getDatabaseAdapter();
     const { id } = req.params;
     const src = await adapter.queryOne('SELECT * FROM events WHERE id = ?', [id]) as any;
-    if (!src) return res.status(404).json({ error: 'Source event not found' });
+    if (!src || isTestEvent(src)) return res.status(404).json({ error: 'Source event not found' });
 
     const newId = 'evt_' + crypto.randomUUID().replace(/-/g, '').slice(0, 14);
     await adapter.execute(`
@@ -786,7 +881,7 @@ router.post('/events/:id/duplicate', requirePermission('events.create'), async (
 
     return res.status(201).json({ success: true, event: dup });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -829,6 +924,7 @@ router.get('/events/:id/dependencies', requirePermission('events.view'), async (
       FROM events e
       LEFT JOIN cities c ON e.city_id = c.id
       WHERE e.id = ?
+        AND ${getEventsExclusionSql('e')}
     `, [id]) as any;
 
     if (!existing) {
@@ -849,7 +945,7 @@ router.get('/events/:id/dependencies', requirePermission('events.view'), async (
       canDeletePermanently: !deps.hasProtectedDependencies && hasPermission(req.user!.role, 'events.delete'),
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -866,6 +962,7 @@ router.delete('/events/:id', requirePermission('events.delete'), async (req: Aut
       FROM events e
       LEFT JOIN cities c ON e.city_id = c.id
       WHERE e.id = ?
+        AND ${getEventsExclusionSql('e')}
     `, [id]) as any;
 
     if (!existing) {
@@ -1006,7 +1103,7 @@ router.delete('/events/:id', requirePermission('events.delete'), async (req: Aut
       dependencies,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1080,7 +1177,7 @@ router.get('/event-submissions', requirePermission('events.view'), async (req: A
       metrics: metricsResult || { total: 0, pending: 0, under_review: 0, approved: 0, rejected: 0 }
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Failed to fetch event submissions' });
+    return sendSafeServerError(res, err, 'Failed to fetch event submissions');
   }
 });
 
@@ -1107,7 +1204,7 @@ router.get('/event-submissions/:id', requirePermission('events.view'), async (re
 
     return res.json({ success: true, submission });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Failed to fetch submission details' });
+    return sendSafeServerError(res, err, 'Failed to fetch submission details');
   }
 });
 
@@ -1178,14 +1275,15 @@ router.patch('/event-submissions/:id/status', requirePermission('events.edit'), 
       submission: updated
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Failed to update submission status' });
+    return sendSafeServerError(res, err, 'Failed to update submission status');
   }
 });
 
 router.get('/registrations', requirePermission('events.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const { event_id, status, search } = req.query as Record<string, string>;
+    const { event_id, status, search, include_test } = req.query as Record<string, string>;
+    const allowTest = include_test === 'true';
     let query = `
       SELECT
         r.*,
@@ -1201,6 +1299,7 @@ router.get('/registrations', requirePermission('events.view'), async (req: AuthR
       JOIN events e ON r.event_id = e.id
       LEFT JOIN payment_transactions pt ON pt.registration_id = r.id
       WHERE 1=1
+        ${allowTest ? '' : `AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}`}
     `;
     const params: any[] = [];
     if (event_id && event_id !== 'all') {
@@ -1221,7 +1320,7 @@ router.get('/registrations', requirePermission('events.view'), async (req: AuthR
     const registrations = await adapter.query(query, params);
     return res.json({ success: true, registrations });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1266,7 +1365,7 @@ router.patch('/registrations/:id', requirePermission('registrations.manage'), as
     const updated = await adapter.queryOne('SELECT * FROM event_registrations WHERE id = ?', [id]);
     return res.json({ success: true, registration: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1274,17 +1373,20 @@ router.patch('/registrations/:id', requirePermission('registrations.manage'), as
 router.get('/cities', requirePermission('events.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
+    const { include_test } = req.query as Record<string, string>;
+    const allowTest = include_test === 'true';
     const cities = await adapter.query(`
       SELECT
         c.*,
-        (SELECT COUNT(*) FROM events WHERE city_id = c.id) as events_count,
-        (SELECT COUNT(*) FROM communities WHERE city_id = c.id) as communities_count
+        (SELECT COUNT(*) FROM events e WHERE e.city_id = c.id ${allowTest ? '' : `AND ${getEventsExclusionSql('e')}`}) as events_count,
+        (SELECT COUNT(*) FROM communities comm WHERE comm.city_id = c.id ${allowTest ? '' : `AND ${getCommunitiesExclusionSql('comm')}`}) as communities_count
       FROM cities c
+      ${allowTest ? '' : `WHERE c.is_active = 1 AND c.name NOT LIKE '%Test%' AND c.id NOT LIKE '%test%'`}
       ORDER BY c.is_featured DESC, c.launch_order ASC, c.name ASC
     `);
     return res.json({ success: true, cities });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1297,11 +1399,14 @@ router.post('/cities', requirePermission('cities.manage'), async (req: AuthReque
     const dup = await adapter.queryOne('SELECT id FROM cities WHERE LOWER(name) = LOWER(?)', [name.trim()]);
     if (dup) return res.status(409).json({ error: `City ${name} already exists.` });
 
+    const imgCheck = validateSafeMediaUrl(image_url, 'City Image URL');
+    if (!imgCheck.valid) return res.status(400).json({ error: imgCheck.error });
+
     const id = 'city_' + name.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) + '_' + crypto.randomUUID().replace(/-/g, '').slice(0, 6);
     await adapter.execute(`
       INSERT INTO cities (id, name, state, is_active, launch_order, tagline, description, image_url, is_featured)
       VALUES (?, ?, ?, ?, 10, ?, ?, ?, ?)
-    `, [id, name.trim(), state.trim(), is_active !== false ? 1 : 0, tagline || '', description || '', image_url || '', is_featured ? 1 : 0]);
+    `, [id, name.trim(), state.trim(), is_active !== false ? 1 : 0, tagline || '', description || '', imgCheck.value || '', is_featured ? 1 : 0]);
 
     const city = await adapter.queryOne('SELECT * FROM cities WHERE id = ?', [id]);
     await recordAuditLog({
@@ -1316,7 +1421,7 @@ router.post('/cities', requirePermission('cities.manage'), async (req: AuthReque
 
     return res.status(201).json({ success: true, city });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1328,6 +1433,9 @@ router.put('/cities/:id', requirePermission('cities.manage'), async (req: AuthRe
     if (!existing) return res.status(404).json({ error: 'City not found' });
 
     const { name, state, tagline, description, image_url, is_featured, is_active } = req.body;
+    const imgCheck = validateSafeMediaUrl(image_url, 'City Image URL');
+    if (!imgCheck.valid) return res.status(400).json({ error: imgCheck.error });
+
     await adapter.execute(`
       UPDATE cities
       SET name = COALESCE(?, name),
@@ -1342,7 +1450,7 @@ router.put('/cities/:id', requirePermission('cities.manage'), async (req: AuthRe
       state,
       tagline,
       description,
-      image_url,
+      imgCheck.value ?? null,
       is_featured !== undefined ? (is_featured ? 1 : 0) : null,
       is_active !== undefined ? (is_active ? 1 : 0) : null,
       id]);
@@ -1361,7 +1469,7 @@ router.put('/cities/:id', requirePermission('cities.manage'), async (req: AuthRe
 
     return res.json({ success: true, city: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1372,10 +1480,11 @@ router.put('/cities/:id', requirePermission('cities.manage'), async (req: AuthRe
 router.get('/members-directory', requirePermission('members.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const { search, city, role, status, sort = 'created_at', page = '1', limit = '25' } = req.query as Record<string, string>;
+    const { search, city, role, status, sort = 'created_at', page = '1', limit = '25', include_test } = req.query as Record<string, string>;
+    const allowTest = include_test === 'true';
     const canSeeEmail = hasPermission(req.user!.role, 'members.manage') || ['super_admin', 'admin', 'platform_admin'].includes(req.user!.role);
 
-    let where = ' WHERE 1=1';
+    let where = ` WHERE 1=1 ${allowTest ? '' : `AND ${getUsersExclusionSql('u')}`}`;
     const params: any[] = [];
     if (search && search.trim()) {
       const like = `%${search.trim()}%`;
@@ -1422,7 +1531,7 @@ router.get('/members-directory', requirePermission('members.view'), async (req: 
 
     return res.json({ success: true, members, total, page: p, limit: l });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1468,7 +1577,12 @@ router.patch('/members/:id/status', requirePermission('members.manage'), async (
       return res.status(403).json({ error: 'Only a Super Admin can suspend or reactivate privileged admin accounts.' });
     }
 
-    await adapter.execute("UPDATE users SET account_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [account_status, id]);
+    await adapter.execute(
+      account_status === 'suspended'
+        ? 'UPDATE users SET account_status = ?, token_version = COALESCE(token_version, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+        : 'UPDATE users SET account_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [account_status, id]
+    );
 
     await recordAuditLog({
       actorId: req.user!.id,
@@ -1483,7 +1597,7 @@ router.patch('/members/:id/status', requirePermission('members.manage'), async (
 
     return res.json({ success: true, memberId: id, account_status });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1572,7 +1686,7 @@ router.patch('/members/:id/role', requirePermission('roles.assign'), async (req:
 
     return res.json({ success: true, memberId: id, role });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1590,20 +1704,26 @@ router.get('/roles-matrix', requirePermission('overview.view'), async (req: Auth
 router.get('/communities', requirePermission('communities.manage'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const communities = await adapter.query(`
+    const rawCommunities = await adapter.query(`
       SELECT
         comm.*,
         c.name as city_name,
-        (SELECT COUNT(*) FROM community_members WHERE community_id = comm.id) as real_joined_count,
-        (comm.member_count + (SELECT COUNT(*) FROM community_members WHERE community_id = comm.id)) as total_members,
-        (SELECT COUNT(*) FROM events e WHERE e.city_id = comm.city_id AND e.status IN ('published', 'live')) as upcoming_events_count
+        (SELECT COUNT(*) FROM community_members cm JOIN users u ON cm.user_id = u.id WHERE cm.community_id = comm.id AND ${getUsersExclusionSql('u')}) as real_joined_count,
+        (SELECT COUNT(*) FROM community_members cm JOIN users u ON cm.user_id = u.id WHERE cm.community_id = comm.id AND ${getUsersExclusionSql('u')}) as total_members,
+        (SELECT COUNT(*) FROM events e WHERE e.city_id = comm.city_id AND e.status IN ('published', 'live') AND ${getEventsExclusionSql('e')}) as upcoming_events_count
       FROM communities comm
       JOIN cities c ON comm.city_id = c.id
+      WHERE ${getCommunitiesExclusionSql('comm')}
       ORDER BY comm.created_at DESC
-    `);
+    `) as any[];
+    const communities = rawCommunities.map((c) => ({
+      ...c,
+      image_url: repairCommunityImageUrl(c.image_url),
+      member_count: Number(c.total_members) || 0,
+    }));
     return res.json({ success: true, communities });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1614,6 +1734,9 @@ router.post('/communities', requirePermission('communities.manage'), async (req:
     if (!name || !city_id || !category) {
       return res.status(400).json({ error: 'Community name, city, and category are required' });
     }
+    const imgCheck = validateSafeMediaUrl(image_url, 'Community Image URL');
+    if (!imgCheck.valid) return res.status(400).json({ error: imgCheck.error });
+
     const id = 'comm_' + crypto.randomUUID().replace(/-/g, '').slice(0, 12);
     const slug = `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
 
@@ -1630,7 +1753,7 @@ router.post('/communities', requirePermission('communities.manage'), async (req:
       city_id,
       category,
       description || '',
-      image_url || 'https://images.unsplash.com/photo-1511578314322-379afb476865?w=800',
+      imgCheck.value || 'https://images.unsplash.com/photo-1511578314322-379afb476865?w=800',
       organizer_name || req.user!.full_name,
       organizer_role || 'Community Manager',
       'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400',
@@ -1652,7 +1775,7 @@ router.post('/communities', requirePermission('communities.manage'), async (req:
 
     return res.status(201).json({ success: true, community });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1664,6 +1787,11 @@ router.put('/communities/:id', requirePermission('communities.manage'), async (r
     if (!existing) return res.status(404).json({ error: 'Community not found' });
 
     const { name, city_id, category, description, image_url, organizer_name, organizer_avatar, meeting_schedule, guidelines, status } = req.body;
+    const imgCheck = validateSafeMediaUrl(image_url, 'Community Image URL');
+    if (!imgCheck.valid) return res.status(400).json({ error: imgCheck.error });
+    const avatarCheck = validateSafeMediaUrl(organizer_avatar, 'Organizer Avatar URL');
+    if (!avatarCheck.valid) return res.status(400).json({ error: avatarCheck.error });
+
     await adapter.execute(`
       UPDATE communities
       SET name = COALESCE(?, name),
@@ -1677,7 +1805,7 @@ router.put('/communities/:id', requirePermission('communities.manage'), async (r
           guidelines = COALESCE(?, guidelines),
           status = COALESCE(?, status)
       WHERE id = ?
-    `, [name, city_id, category, description, image_url, organizer_name, organizer_avatar, meeting_schedule, guidelines, status, id]);
+    `, [name, city_id, category, description, imgCheck.value ?? null, organizer_name, avatarCheck.value ?? null, meeting_schedule, guidelines, status, id]);
 
     const updated = await adapter.queryOne('SELECT * FROM communities WHERE id = ?', [id]);
     await recordAuditLog({
@@ -1693,7 +1821,7 @@ router.put('/communities/:id', requirePermission('communities.manage'), async (r
 
     return res.json({ success: true, community: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1706,11 +1834,12 @@ router.get('/communities/:id/members', requirePermission('communities.manage'), 
       FROM community_members cm
       JOIN users u ON cm.user_id = u.id
       WHERE cm.community_id = ?
+        AND ${getUsersExclusionSql('u')}
       ORDER BY cm.joined_at DESC
     `, [id]);
     return res.json({ success: true, members });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1727,16 +1856,17 @@ router.get('/venues', requirePermission('venues.manage'), async (req: AuthReques
         c.name as city_name,
         p.business_name as partner_name,
         p.verification_status as partner_status,
-        (SELECT COUNT(*) FROM events WHERE venue_id = v.id AND status IN ('published', 'live')) as upcoming_events_count,
+        (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.id AND e.status IN ('published', 'live') AND ${getEventsExclusionSql('e')}) as upcoming_events_count,
         (SELECT COUNT(*) FROM venue_availability WHERE venue_id = v.id AND status = 'available') as open_slots_count
       FROM venues v
       JOIN cities c ON v.city_id = c.id
       LEFT JOIN partner_accounts p ON v.partner_id = p.id
+      WHERE ${getVenuesExclusionSql('v')}
       ORDER BY v.is_verified DESC, v.created_at DESC
     `);
     return res.json({ success: true, venues });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1769,7 +1899,7 @@ router.patch('/venues/:id/verify', requirePermission('venues.manage'), async (re
     const updated = await adapter.queryOne('SELECT * FROM venues WHERE id = ?', [id]);
     return res.json({ success: true, venue: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1783,12 +1913,13 @@ router.get('/checkin/events', requirePermission('checkin.access'), async (req: A
     const events = await adapter.query(`
       SELECT
         e.id, e.title, e.event_date, e.event_time, e.status, v.name as venue_name, c.name as city_name,
-        (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id AND checkin_status != 'cancelled') as registered_count,
-        (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id AND checkin_status = 'checked_in') as checked_in_count
+        (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status != 'cancelled' AND ${getUsersExclusionSql('u')}) as registered_count,
+        (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status = 'checked_in' AND ${getUsersExclusionSql('u')}) as checked_in_count
       FROM events e
       JOIN venues v ON e.venue_id = v.id
       JOIN cities c ON e.city_id = c.id
       WHERE e.status IN ('published', 'live', 'completed')
+        AND ${getEventsExclusionSql('e')}
       ORDER BY e.is_flagship DESC, e.created_at DESC
     `);
 
@@ -1802,13 +1933,15 @@ router.get('/checkin/events', requirePermission('checkin.access'), async (req: A
       JOIN events e ON r.event_id = e.id
       LEFT JOIN users staff ON r.checked_in_by = staff.id
       WHERE r.checkin_status = 'checked_in'
+        AND ${getEventsExclusionSql('e')}
+        AND ${getUsersExclusionSql('u')}
       ORDER BY r.checked_in_at DESC
       LIMIT 20
     `);
 
     return res.json({ success: true, events, recentCheckins });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1824,6 +1957,8 @@ router.get('/checkin/search', requirePermission('checkin.access'), async (req: A
       JOIN users u ON r.user_id = u.id
       JOIN events e ON r.event_id = e.id
       WHERE 1=1
+        AND ${getEventsExclusionSql('e')}
+        AND ${getUsersExclusionSql('u')}
     `;
     const params: any[] = [];
     if (eventId && eventId !== 'all') {
@@ -1839,7 +1974,7 @@ router.get('/checkin/search', requirePermission('checkin.access'), async (req: A
     const passes = await adapter.query(query, params);
     return res.json({ success: true, passes });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1927,7 +2062,7 @@ router.post('/checkin/scan', requirePermission('checkin.access'), async (req: Au
       newAchievements: newlyUnlocked,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1960,7 +2095,7 @@ router.post('/checkin/override', requirePermission('checkin.override'), async (r
 
     return res.json({ success: true, message: `Registration check-in status updated to ${new_status}` });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -1994,7 +2129,7 @@ router.get('/moderation/posts', requirePermission('moderation.manage'), async (r
     const posts = await adapter.query(query, params);
     return res.json({ success: true, posts });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2061,7 +2196,9 @@ router.get('/payments', requirePermission('payments.view'), async (req: AuthRequ
       FROM payment_transactions pt
       LEFT JOIN users u ON pt.user_id = u.id
       LEFT JOIN events e ON pt.event_id = e.id
-      WHERE 1=1
+      WHERE (pt.id NOT LIKE 'tx_safe_%')
+        AND (u.id IS NULL OR (${getUsersExclusionSql('u')}))
+        AND (e.id IS NULL OR (${getEventsExclusionSql('e')}))
     `;
     const params: any[] = [];
     if (status && status !== 'all') {
@@ -2078,7 +2215,7 @@ router.get('/payments', requirePermission('payments.view'), async (req: AuthRequ
       transactions,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2119,7 +2256,7 @@ router.post('/payments/:id/refund', requirePermission('payments.refund'), async 
     const updated = await adapter.queryOne('SELECT * FROM payment_transactions WHERE id = ?', [id]);
     return res.json({ success: true, transaction: updated });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2133,7 +2270,7 @@ router.get('/notifications/announcements', requirePermission('notifications.mana
     const announcements = await adapter.query('SELECT * FROM admin_announcements ORDER BY created_at DESC LIMIT 50');
     return res.json({ success: true, announcements });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2221,7 +2358,7 @@ router.post('/notifications/broadcast', requirePermission('notifications.manage'
       deliveryChannel: 'In-App Notification Center (Email/SMS provider not configured)',
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2265,10 +2402,11 @@ router.get('/analytics', requirePermission('analytics.view'), async (req: AuthRe
         COUNT(DISTINCT e.id) as events_count,
         COUNT(DISTINCT CASE WHEN r.checkin_status != 'cancelled' THEN r.id END) as registrations_count,
         COUNT(DISTINCT CASE WHEN r.checkin_status = 'checked_in' THEN r.id END) as verified_checkins_count,
-        (SELECT COUNT(*) FROM communities WHERE city_id = c.id) as communities_count
+        (SELECT COUNT(*) FROM communities comm WHERE comm.city_id = c.id AND ${getCommunitiesExclusionSql('comm')}) as communities_count
       FROM cities c
-      LEFT JOIN events e ON e.city_id = c.id ${city && city !== 'all' ? 'AND e.city_id = ?' : ''}
+      LEFT JOIN events e ON e.city_id = c.id AND ${getEventsExclusionSql('e')} ${city && city !== 'all' ? 'AND e.city_id = ?' : ''}
       LEFT JOIN event_registrations r ON r.event_id = e.id
+      LEFT JOIN users u ON r.user_id = u.id AND ${getUsersExclusionSql('u')}
       GROUP BY c.id
       ORDER BY registrations_count DESC
     `, (city && city !== 'all' ? [city] : []));
@@ -2281,35 +2419,43 @@ router.get('/analytics', requirePermission('analytics.view'), async (req: AuthRe
         COUNT(DISTINCT CASE WHEN r.checkin_status = 'checked_in' THEN r.id END) as verified_checkins_count
       FROM events e
       LEFT JOIN event_registrations r ON r.event_id = e.id
+      LEFT JOIN users u ON r.user_id = u.id AND ${getUsersExclusionSql('u')}
       ${eventWhere}
+        AND ${getEventsExclusionSql('e')}
       GROUP BY e.category
       ORDER BY registrations_count DESC
     `, eventParams);
 
+    const memberGrowthParams = fromDate ? [fromDate] : [];
     const memberGrowth = await adapter.query(`
-      SELECT date(created_at) as date, COUNT(*) as signups
-      FROM users
-      ${fromDate ? "WHERE date(created_at) >= date('" + fromDate + "')" : ''}
-      GROUP BY date(created_at)
+      SELECT date(u.created_at) as date, COUNT(*) as signups
+      FROM users u
+      WHERE ${getUsersExclusionSql('u')}
+      ${fromDate ? 'AND date(u.created_at) >= date(?)' : ''}
+      GROUP BY date(u.created_at)
       ORDER BY date ASC
       LIMIT 30
-    `);
+    `, memberGrowthParams);
 
+    const regTrendParams = fromDate ? [fromDate] : [];
     const registrationTrends = await adapter.query(`
       SELECT date(r.created_at) as date,
         COUNT(*) as registrations,
         SUM(CASE WHEN r.checkin_status = 'checked_in' THEN 1 ELSE 0 END) as checkins
       FROM event_registrations r
-      ${fromDate ? "WHERE date(r.created_at) >= date('" + fromDate + "')" : ''}
+      JOIN events e ON r.event_id = e.id
+      JOIN users u ON r.user_id = u.id
+      WHERE ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}
+      ${fromDate ? 'AND date(r.created_at) >= date(?)' : ''}
       GROUP BY date(r.created_at)
       ORDER BY date ASC
       LIMIT 30
-    `);
+    `, regTrendParams);
 
     const partnerAndCampaignStats = {
-      verifiedPartners: (await adapter.queryOne("SELECT COUNT(*) as c FROM partner_accounts WHERE verification_status = 'Verified'") as any).c,
-      activeCollaborations: (await adapter.queryOne("SELECT COUNT(*) as c FROM partner_collaborations WHERE status IN ('Approved', 'Scheduled', 'Live', 'Completed')") as any).c,
-      totalCouponRedemptions: (await adapter.queryOne('SELECT COUNT(*) as c FROM coupon_redemptions') as any).c,
+      verifiedPartners: (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status = 'Verified' AND ${getPartnersExclusionSql('p')}`) as any).c,
+      activeCollaborations: (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_collaborations pc JOIN partner_accounts p ON pc.partner_id = p.id WHERE pc.status IN ('Approved', 'Scheduled', 'Live', 'Completed') AND ${getPartnersExclusionSql('p')}`) as any).c,
+      totalCouponRedemptions: (await adapter.queryOne(`SELECT COUNT(*) as c FROM coupon_redemptions cr JOIN coupons cp ON cr.coupon_id = cp.id WHERE ${getCouponsExclusionSql('cp')}`) as any).c,
       totalBidsPlaced: (await adapter.queryOne('SELECT COUNT(*) as c FROM bids') as any).c,
     };
 
@@ -2323,7 +2469,7 @@ router.get('/analytics', requirePermission('analytics.view'), async (req: AuthRe
       partnerAndCampaignStats,
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2338,7 +2484,7 @@ router.get('/reports/export', requirePermission('analytics.view'), async (req: A
 
     if (type === 'members') {
       headers = ['ID', 'Member ID', 'Name', 'Role', 'City', 'Account Status', 'Joined'];
-      const data = await adapter.query("SELECT id, member_id, full_name, role, city, COALESCE(account_status, 'active') as account_status, created_at FROM users") as any[];
+      const data = await adapter.query(`SELECT u.id, u.member_id, u.full_name, u.role, u.city, COALESCE(u.account_status, 'active') as account_status, u.created_at FROM users u WHERE ${getUsersExclusionSql('u')}`) as any[];
       rows = data.map((r) => [esc(r.id), esc(r.member_id), esc(r.full_name), esc(r.role), esc(r.city), esc(r.account_status), esc(r.created_at)].join(','));
     } else if (type === 'registrations' || type === 'attendance') {
       headers = ['Registration ID', 'Pass Code', 'Event', 'Participant', 'Seat Tier', 'Status', 'Checked In At', 'Registered At'];
@@ -2347,23 +2493,25 @@ router.get('/reports/export', requirePermission('analytics.view'), async (req: A
         FROM event_registrations r
         JOIN events e ON r.event_id = e.id
         JOIN users u ON r.user_id = u.id
+        WHERE ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}
       `) as any[];
       rows = data.map((r) => [esc(r.id), esc(r.pass_code), esc(r.event_title), esc(r.full_name), esc(r.seat_tier), esc(r.checkin_status), esc(r.checked_in_at), esc(r.created_at)].join(','));
     } else if (type === 'partners') {
       headers = ['Partner ID', 'Business Name', 'Category', 'City', 'Verification Status', 'Partnership Start'];
-      const data = await adapter.query('SELECT id, business_name, category, city, verification_status, partnership_start_date FROM partner_accounts') as any[];
+      const data = await adapter.query(`SELECT p.id, p.business_name, p.category, p.city, p.verification_status, p.partnership_start_date FROM partner_accounts p WHERE ${getPartnersExclusionSql('p')}`) as any[];
       rows = data.map((r) => [esc(r.id), esc(r.business_name), esc(r.category), esc(r.city), esc(r.verification_status), esc(r.partnership_start_date)].join(','));
     } else if (type === 'campaigns') {
       headers = ['Coupon Code', 'Title', 'Offer Value', 'Approval Status', 'Actual Redemptions', 'Max Redemptions', 'Valid Until'];
-      const data = await adapter.query('SELECT code, title, discount_value, approval_status, actual_redemptions, max_redemptions, valid_until FROM coupons') as any[];
+      const data = await adapter.query(`SELECT cp.code, cp.title, cp.discount_value, cp.approval_status, cp.actual_redemptions, cp.max_redemptions, cp.valid_until FROM coupons cp WHERE ${getCouponsExclusionSql('cp')}`) as any[];
       rows = data.map((r) => [esc(r.code), esc(r.title), esc(r.discount_value), esc(r.approval_status), esc(r.actual_redemptions), esc(r.max_redemptions), esc(r.valid_until)].join(','));
     } else {
       headers = ['Event ID', 'Title', 'Category', 'Date', 'Status', 'Capacity', 'Confirmed', 'Verified Check-Ins'];
       const data = await adapter.query(`
         SELECT e.id, e.title, e.category, e.event_date, e.status, e.seats_total,
-          (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id AND checkin_status != 'cancelled') as confirmed,
-          (SELECT COUNT(*) FROM event_registrations WHERE event_id = e.id AND checkin_status = 'checked_in') as checkins
+          (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status != 'cancelled' AND ${getUsersExclusionSql('u')}) as confirmed,
+          (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status = 'checked_in' AND ${getUsersExclusionSql('u')}) as checkins
         FROM events e
+        WHERE ${getEventsExclusionSql('e')}
       `) as any[];
       rows = data.map((r) => [esc(r.id), esc(r.title), esc(r.category), esc(r.event_date), esc(r.status), esc(r.seats_total), esc(r.confirmed), esc(r.checkins)].join(','));
     }
@@ -2383,7 +2531,7 @@ router.get('/reports/export', requirePermission('analytics.view'), async (req: A
       csv: [headers.join(','), ...rows].join('\n'),
     });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2405,7 +2553,7 @@ router.get('/settings', requirePermission('settings.manage'), async (req: AuthRe
     }
     return res.json({ success: true, settings });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2437,7 +2585,7 @@ router.put('/settings', requirePermission('settings.manage'), async (req: AuthRe
 
     return res.json({ success: true, message: `Updated ${existing.category} settings.` });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 
@@ -2450,6 +2598,7 @@ router.get('/audit-logs', requirePermission('auditlogs.view'), async (req: AuthR
       FROM audit_logs a
       LEFT JOIN users u ON a.user_id = u.id
       WHERE 1=1
+        AND (u.id IS NULL OR (${getUsersExclusionSql('u')}))
     `;
     const params: any[] = [];
     if (action && action !== 'all') {
@@ -2470,7 +2619,7 @@ router.get('/audit-logs', requirePermission('auditlogs.view'), async (req: AuthR
     const logs = await adapter.query(query, params);
     return res.json({ success: true, logs });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+    return sendSafeServerError(res, err, 'Admin operation failed');
   }
 });
 

@@ -203,6 +203,20 @@ export async function getPartnerAnalytics(
   const attendanceRate = confirmedRegistrations > 0 ? Math.round((actualVerifiedCheckins / confirmedRegistrations) * 100) : null;
 
   // Campaigns & Coupons scoped to partner
+  const dateFilterParts: string[] = [];
+  const campParams: any[] = [];
+  const pushDateParams = () => {
+    if (fromDate) campParams.push(fromDate);
+    if (toDate) campParams.push(toDate);
+  };
+  if (fromDate) dateFilterParts.push('AND date(cr.redeemed_at) >= date(?)');
+  if (toDate) dateFilterParts.push('AND date(cr.redeemed_at) <= date(?)');
+  const dateSubFilter = dateFilterParts.join(' ');
+  pushDateParams();
+  pushDateParams();
+  pushDateParams();
+  campParams.push(partnerId, ...venueIds);
+
   const campaignsPerformance = await adapter.query<any>(`
     SELECT
       c.id,
@@ -222,14 +236,14 @@ export async function getPartnerAnalytics(
       c.valid_from,
       c.valid_until,
       c.impressions,
-      (SELECT COUNT(*) FROM coupon_redemptions cr WHERE cr.coupon_id = c.id ${fromDate ? "AND date(cr.redeemed_at) >= date('" + fromDate + "')" : ''} ${toDate ? "AND date(cr.redeemed_at) <= date('" + toDate + "')" : ''}) as period_redemptions,
-      (SELECT COUNT(*) FROM coupon_redemptions cr WHERE cr.coupon_id = c.id AND cr.order_amount IS NOT NULL AND cr.order_amount > 0 ${fromDate ? "AND date(cr.redeemed_at) >= date('" + fromDate + "')" : ''} ${toDate ? "AND date(cr.redeemed_at) <= date('" + toDate + "')" : ''}) as verified_purchases_count,
-      (SELECT COALESCE(SUM(cr.order_amount), 0) FROM coupon_redemptions cr WHERE cr.coupon_id = c.id AND cr.order_amount IS NOT NULL AND cr.order_amount > 0 ${fromDate ? "AND date(cr.redeemed_at) >= date('" + fromDate + "')" : ''} ${toDate ? "AND date(cr.redeemed_at) <= date('" + toDate + "')" : ''}) as verified_purchase_total
+      (SELECT COUNT(*) FROM coupon_redemptions cr WHERE cr.coupon_id = c.id ${dateSubFilter}) as period_redemptions,
+      (SELECT COUNT(*) FROM coupon_redemptions cr WHERE cr.coupon_id = c.id AND cr.order_amount IS NOT NULL AND cr.order_amount > 0 ${dateSubFilter}) as verified_purchases_count,
+      (SELECT COALESCE(SUM(cr.order_amount), 0) FROM coupon_redemptions cr WHERE cr.coupon_id = c.id AND cr.order_amount IS NOT NULL AND cr.order_amount > 0 ${dateSubFilter}) as verified_purchase_total
     FROM coupons c
     JOIN venues v ON c.venue_id = v.id
     WHERE c.partner_id = ? OR c.venue_id IN (${placeholders})
     ORDER BY c.created_at DESC
-  `, [partnerId, ...venueIds]);
+  `, campParams);
 
   for (const camp of campaignsPerformance) {
     camp.redemption_rate = camp.max_redemptions > 0

@@ -57,6 +57,10 @@ async function runBatch1Tests() {
   fs.copyFileSync(path.resolve(process.cwd(), 'data', 'test_temp.db'), disposableDbPath);
 
   const sqliteRaw = new Database(disposableDbPath);
+  const uColsB1 = sqliteRaw.prepare('PRAGMA table_info(users)').all().map((c: any) => c.name);
+  if (!uColsB1.includes('token_version')) {
+    sqliteRaw.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+  }
   const sqliteAdapter = new SqliteAdapter(sqliteRaw);
 
   try {
