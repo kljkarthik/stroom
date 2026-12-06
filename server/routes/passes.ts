@@ -69,6 +69,8 @@ router.get('/verify/:token', passVerifyRateLimiter, optionalAuth, async (req: Au
         e.title as event_title,
         e.event_date,
         e.event_time,
+        e.status as event_status,
+        COALESCE(e.is_archived, 0) as event_is_archived,
         c.name as city_name,
         v.name as venue_name,
         u.full_name as attendee_name,
@@ -90,14 +92,19 @@ router.get('/verify/:token', passVerifyRateLimiter, optionalAuth, async (req: Au
       Boolean(req.user) &&
       (hasPermission(req.user!.role, 'checkin.access') || pass.user_id === req.user!.id);
     const isCancelled = pass.checkin_status === 'cancelled';
+    const eventStatus = String(pass.event_status || '').toLowerCase();
+    const isEventArchived = Number(pass.event_is_archived || 0) === 1;
+    const isEventBlocked = isEventArchived || !['published', 'live', 'completed'].includes(eventStatus);
+    const isValid = !isCancelled && !isEventBlocked;
 
     if (isAuthorizedInspector) {
       return res.json({
         success: true,
-        valid: !isCancelled,
+        valid: isValid,
         pass,
         registration: pass,
         isCheckedIn: pass.checkin_status === 'checked_in',
+        eventLifecycleBlocked: isEventBlocked,
       });
     }
 
@@ -115,10 +122,11 @@ router.get('/verify/:token', passVerifyRateLimiter, optionalAuth, async (req: Au
 
     return res.json({
       success: true,
-      valid: !isCancelled,
+      valid: isValid,
       pass: publicPassSummary,
       registration: publicPassSummary,
       isCheckedIn: pass.checkin_status === 'checked_in',
+      eventLifecycleBlocked: isEventBlocked,
     });
   } catch (err: any) {
     return sendSafeServerError(res, err, 'Pass verification failed');
@@ -132,7 +140,7 @@ router.post('/check-in', requireAuth, requirePermission('checkin.access'), async
     const { qr_token, pass_code } = req.body;
 
     const pass = await adapter.queryOne<any>(`
-      SELECT r.*, e.title as event_title, e.category as event_category, c.name as city_name, v.name as venue_name
+      SELECT r.*, e.title as event_title, e.category as event_category, e.status as event_status, COALESCE(e.is_archived, 0) as event_is_archived, c.name as city_name, v.name as venue_name
       FROM event_registrations r
       JOIN events e ON r.event_id = e.id
       JOIN cities c ON e.city_id = c.id
@@ -143,6 +151,17 @@ router.post('/check-in', requireAuth, requirePermission('checkin.access'), async
 
     if (!pass) {
       return res.status(404).json({ error: 'Pass not found' });
+    }
+
+    const checkinEventStatus = String(pass.event_status || '').toLowerCase();
+    if (Number(pass.event_is_archived || 0) === 1) {
+      return res.status(409).json({ error: 'Cannot check in for an archived event.' });
+    }
+    if (checkinEventStatus === 'cancelled') {
+      return res.status(409).json({ error: 'Cannot check in for a cancelled event.' });
+    }
+    if (!['published', 'live', 'completed'].includes(checkinEventStatus)) {
+      return res.status(409).json({ error: `Cannot check in because the event status is '${checkinEventStatus || 'draft'}'.` });
     }
 
     if (pass.checkin_status === 'checked_in') {

@@ -18,6 +18,7 @@ import { createRateLimiter } from '../middleware/rateLimit';
 import { config } from '../config/env';
 import {
   getEventsExclusionSql,
+  getPublicEventVisibilitySql,
   getVenuesExclusionSql,
   getPartnersExclusionSql,
   getCouponsExclusionSql,
@@ -75,11 +76,12 @@ router.get('/venues', async (req, res) => {
         v.*,
         c.name as city_name,
         c.state as state_name,
-        (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.id AND ${getEventsExclusionSql('e')}) as total_events_hosted,
+        (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.id AND e.status IN ('published', 'live', 'completed') AND ${getPublicEventVisibilitySql('e')} AND ${getEventsExclusionSql('e')}) as total_events_hosted,
         (SELECT COUNT(*) FROM coupons cp WHERE cp.venue_id = v.id AND cp.status = 'active' AND COALESCE(cp.approval_status, 'Active') = 'Active' AND ${getCouponsExclusionSql('cp')}) as active_coupons_count
       FROM venues v
       JOIN cities c ON v.city_id = c.id
       WHERE v.is_verified = 1
+        AND COALESCE(v.status, 'active') = 'active'
         AND ${getVenuesExclusionSql('v')}
       ORDER BY v.partnership_tier DESC, v.name ASC
     `) as Venue[];
@@ -101,6 +103,7 @@ router.get('/stats/:venueId', async (req, res) => {
       FROM venues v
       JOIN cities c ON v.city_id = c.id
       WHERE v.id = ?
+        AND COALESCE(v.status, 'active') != 'archived'
         AND ${getVenuesExclusionSql('v')}
     `, [venueId]) as Venue | undefined;
 
@@ -120,6 +123,8 @@ router.get('/stats/:venueId', async (req, res) => {
         (SELECT COUNT(*) FROM event_registrations r JOIN users u ON r.user_id = u.id WHERE r.event_id = e.id AND r.checkin_status = 'checked_in' AND ${getUsersExclusionSql('u')}) as actual_attendees
       FROM events e
       WHERE e.venue_id = ?
+        AND e.status IN ('published', 'live', 'completed')
+        AND ${getPublicEventVisibilitySql('e')}
         AND ${getEventsExclusionSql('e')}
       ORDER BY e.event_date DESC
     `, [venueId]);
@@ -320,10 +325,12 @@ router.post('/coupons', requireAuth, async (req: AuthRequest, res: Response) => 
       approvalStatus,
       req.user!.id]);
 
+    const createdCoupon = await adapter.queryOne('SELECT * FROM coupons WHERE id = ?', [couponId]);
     return res.status(201).json({
       message: isAdmin ? 'Coupon created and activated' : 'Campaign submitted for admin approval',
       couponId,
       approval_status: approvalStatus,
+      coupon: createdCoupon || { id: couponId, code: code.toUpperCase().trim(), status, approval_status: approvalStatus },
     });
   } catch (err: any) {
     return handlePartnerErr(res, err);
@@ -1491,11 +1498,26 @@ router.post('/coupons/redeem', requireAuth, async (req: AuthRequest, res: Respon
       if (cleanPass) {
         const dup = await tx.queryOne(`SELECT id FROM coupon_redemptions WHERE coupon_id = ? AND pass_code = ?`, [coupon.id, cleanPass]);
         if (dup) {
-          throw new Error(`Duplicate redemption blocked: Pass ${cleanPass} already redeemed this coupon.`);
+          const dupErr: any = new Error(`Duplicate redemption blocked: Pass ${cleanPass} already redeemed this coupon.`);
+          dupErr.status = 400;
+          throw dupErr;
         }
         if (coupon.eligible_event_id) {
-          const reg = await tx.queryOne(`SELECT * FROM event_registrations WHERE pass_code = ?`, [cleanPass]) as any;
-          if (!reg || reg.event_id !== coupon.eligible_event_id || reg.checkin_status === 'cancelled') {
+          const reg = await tx.queryOne(
+            `SELECT r.*, e.status as event_status, COALESCE(e.is_archived, 0) as event_is_archived
+             FROM event_registrations r
+             JOIN events e ON r.event_id = e.id
+             WHERE r.pass_code = ?`,
+            [cleanPass]
+          ) as any;
+          const evStatus = String(reg?.event_status || '').toLowerCase();
+          if (
+            !reg ||
+            reg.event_id !== coupon.eligible_event_id ||
+            reg.checkin_status === 'cancelled' ||
+            Number(reg.event_is_archived || 0) === 1 ||
+            !['published', 'live', 'completed'].includes(evStatus)
+          ) {
             throw new Error(`Pass ${cleanPass} is not valid for the eligible event.`);
           }
         }
@@ -1550,7 +1572,15 @@ router.post('/coupons/redeem', requireAuth, async (req: AuthRequest, res: Respon
     });
     return res.json({ message: 'Coupon verified and redeemed successfully', result });
   } catch (err: any) {
-    return res.status(err.status || 400).json({ error: err.message });
+    const isUniqueConflict =
+      err?.code === '23505' ||
+      err?.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+      String(err?.message || '').toLowerCase().includes('unique constraint') ||
+      String(err?.message || '').toLowerCase().includes('duplicate key');
+    if (isUniqueConflict) {
+      return res.status(400).json({ error: 'Duplicate redemption blocked: This pass has already redeemed the coupon.' });
+    }
+    return handlePartnerErr(res, err);
   }
 });
 

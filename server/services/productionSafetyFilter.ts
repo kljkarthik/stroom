@@ -70,6 +70,26 @@ export function getEventsExclusionSql(prefix: string = 'e'): string {
 }
 
 /**
+ * SQL predicate restricting events to publicly visible, non-archived rows.
+ * @param prefix Table alias for events table (default: 'e')
+ */
+export function getPublicEventVisibilitySql(prefix: string = 'e'): string {
+  const p = prefix ? `${prefix}.` : '';
+  return `(LOWER(COALESCE(${p}visibility, 'public')) = 'public' AND COALESCE(${p}is_archived, 0) = 0)`;
+}
+
+/**
+ * Returns true if an event row is publicly discoverable/viewable without elevated privileges.
+ */
+export function isPubliclyVisibleEvent(event: any): boolean {
+  if (!event || isTestEvent(event)) return false;
+  const vis = String(event.visibility || 'public').toLowerCase();
+  const status = String(event.status || '').toLowerCase();
+  const isArchived = Number(event.is_archived || 0) === 1;
+  return vis === 'public' && !isArchived && ['published', 'live', 'completed'].includes(status);
+}
+
+/**
  * SQL snippet to exclude test and demo users.
  * @param prefix Table alias for users table (default: 'u')
  */

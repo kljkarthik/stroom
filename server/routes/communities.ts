@@ -5,6 +5,7 @@ import { requireAuth, optionalAuth, AuthRequest } from '../middleware/auth';
 import {
   getCommunitiesExclusionSql,
   getEventsExclusionSql,
+  getPublicEventVisibilitySql,
   getUsersExclusionSql,
   repairCommunityImageUrl,
 } from '../services/productionSafetyFilter';
@@ -118,6 +119,7 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
       JOIN venues v ON e.venue_id = v.id
       WHERE (e.city_id = ? OR e.category = ?)
         AND e.status IN ('published', 'live')
+        AND ${getPublicEventVisibilitySql('e')}
         AND ${getEventsExclusionSql('e')}
         AND e.title NOT LIKE '%Safe Event%'
         AND e.description NOT LIKE '%E2E%'

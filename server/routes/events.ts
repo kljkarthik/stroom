@@ -4,12 +4,53 @@ import { z } from 'zod';
 import { getDatabaseAdapter } from '../db/adapter';
 import { requireAuth, requirePermission, AuthRequest, optionalAuth } from '../middleware/auth';
 import { Event, City, EventRegistration } from '../types';
+import { hasPermission } from '../services/rbacService';
 import { validateSafeMediaUrl, sendSafeServerError } from '../services/securityService';
-import { getEventsExclusionSql, isTestEvent } from '../services/productionSafetyFilter';
+import { getEventsExclusionSql, getPublicEventVisibilitySql, isPubliclyVisibleEvent, isTestEvent } from '../services/productionSafetyFilter';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { config } from '../config/env';
 
 const router = Router();
+
+/**
+ * Checks whether an authenticated user has elevated or invite/registration-based access
+ * to inspect a non-public, draft, cancelled, or archived event.
+ */
+async function canAccessNonPublicEvent(adapter: any, user: AuthRequest['user'] | undefined, event: any): Promise<boolean> {
+  if (!user || !user.id || !event) return false;
+  if (hasPermission(user.role, 'events.view') || hasPermission(user.role, 'registrations.manage')) {
+    return true;
+  }
+
+  // Allow venue partner owners/managers linked to this event's venue
+  if (event.venue_id) {
+    const partnerLink = await adapter.queryOne(
+      `SELECT p.id
+       FROM venues v
+       JOIN partner_accounts p ON v.partner_id = p.id
+       LEFT JOIN partner_users pu ON pu.partner_id = p.id AND pu.user_id = ?
+       WHERE v.id = ?
+         AND (p.owner_user_id = ? OR pu.user_id = ?)
+       LIMIT 1`,
+      [user.id, event.venue_id, user.id, user.id]
+    );
+    if (partnerLink) return true;
+  }
+
+  // For published/live/completed non-archived private events, allow members who hold an active/checked-in pass
+  const vis = String(event.visibility || 'public').toLowerCase();
+  const status = String(event.status || '').toLowerCase();
+  const isArchived = Number(event.is_archived || 0) === 1;
+  if (vis === 'private' && !isArchived && ['published', 'live', 'completed'].includes(status)) {
+    const activePass = await adapter.queryOne(
+      `SELECT id FROM event_registrations WHERE event_id = ? AND user_id = ? AND checkin_status != 'cancelled' LIMIT 1`,
+      [event.id, user.id]
+    );
+    if (activePass) return true;
+  }
+
+  return false;
+}
 
 const proposalRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -144,14 +185,17 @@ router.post(['/submit-proposal', '/submit'], proposalRateLimiter, optionalAuth, 
 router.get('/cities', async (req, res) => {
   try {
     const adapter = getDatabaseAdapter();
-    const cities = await adapter.query<City>(`
+    const cities = (await adapter.query<City & { active_events_count?: any }>(`
       SELECT
         c.*,
-        (SELECT COUNT(*) FROM events e WHERE e.city_id = c.id AND e.status IN ('published', 'live') AND ${getEventsExclusionSql('e')}) as active_events_count
+        (SELECT COUNT(*) FROM events e WHERE e.city_id = c.id AND e.status IN ('published', 'live') AND ${getPublicEventVisibilitySql('e')} AND ${getEventsExclusionSql('e')}) as active_events_count
       FROM cities c
       WHERE c.is_active = 1 AND c.name NOT LIKE '%Test%' AND c.id NOT LIKE '%test%'
       ORDER BY c.launch_order ASC
-    `);
+    `)).map((c) => ({
+      ...c,
+      active_events_count: Number(c.active_events_count) || 0,
+    }));
 
     return res.json({ cities });
   } catch (err: any) {
@@ -179,6 +223,7 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
       WHERE ${getEventsExclusionSql('e')}
+        AND ${getPublicEventVisibilitySql('e')}
     `;
     const params: any[] = [];
 
@@ -219,15 +264,24 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
     } else if (timeframe === 'featured') {
       query += ` AND e.is_flagship = 1 AND e.status IN ('published', 'live')`;
     } else if (status) {
+      const requestedStatus = String(status).trim().toLowerCase();
+      if (!['published', 'live', 'completed'].includes(requestedStatus)) {
+        return res.json({ events: [] });
+      }
       query += ` AND e.status = ?`;
-      params.push(status);
+      params.push(requestedStatus);
     } else {
       query += ` AND e.status IN ('published', 'live')`;
     }
 
     query += ` ORDER BY e.is_flagship DESC, e.event_date ASC`;
 
-    const events = await adapter.query<Event & { seats_left: number }>(query, params);
+    const events = (await adapter.query<Event & { seats_left: any; seats_booked: any }>(query, params)).map((ev) => ({
+      ...ev,
+      seats_total: Number(ev.seats_total) || 0,
+      seats_booked: Number(ev.seats_booked) || 0,
+      seats_left: Number(ev.seats_left) || 0,
+    }));
 
     return res.json({ events });
   } catch (err: any) {
@@ -268,6 +322,13 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ error: 'Event not found' });
     }
 
+    if (!isPubliclyVisibleEvent(event)) {
+      const allowed = await canAccessNonPublicEvent(adapter, req.user, event);
+      if (!allowed) {
+        return res.status(404).json({ error: 'Event not found' });
+      }
+    }
+
     // Check if current user has an active registration
     let userRegistration: EventRegistration | null = null;
     if (req.user) {
@@ -280,7 +341,14 @@ router.get('/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
       userRegistration = reg || null;
     }
 
-    return res.json({ event, userRegistration });
+    const normalizedEvent = {
+      ...event,
+      seats_total: Number(event.seats_total) || 0,
+      seats_booked: Number(event.seats_booked) || 0,
+      seats_left: Number(event.seats_left) || 0,
+    };
+
+    return res.json({ event: normalizedEvent, userRegistration });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to fetch event detail' });
   }
@@ -303,12 +371,45 @@ router.post('/:id/register', requireAuth, async (req: AuthRequest, res: Response
     }
 
     const result = await adapter.transaction(async (tx) => {
-      // 1. Verify event exists and is public/authentic
-      const event = await tx.queryOne<Event>('SELECT * FROM events WHERE id = ?', [id]);
+      // 1. Verify event exists, is active/published, and meets authorization rules
+      const event = await tx.queryOne<Event & { visibility?: string; is_archived?: number }>('SELECT * FROM events WHERE id = ?', [id]);
       if (!event || isTestEvent(event)) {
         const err: any = new Error('Event not found');
         err.statusCode = 404;
         throw err;
+      }
+
+      const eventStatus = String(event.status || '').toLowerCase();
+      const isArchived = Number(event.is_archived || 0) === 1;
+      const visibility = String(event.visibility || 'public').toLowerCase();
+
+      if (isArchived) {
+        const err: any = new Error('Registration is closed because this event has been archived.');
+        err.statusCode = 409;
+        throw err;
+      }
+      if (eventStatus === 'cancelled') {
+        const err: any = new Error('Event is cancelled and no longer accepting registrations.');
+        err.statusCode = 409;
+        throw err;
+      }
+      if (eventStatus === 'completed') {
+        const err: any = new Error('Event has already concluded and registration is closed.');
+        err.statusCode = 409;
+        throw err;
+      }
+      if (!['published', 'live'].includes(eventStatus)) {
+        const err: any = new Error('Registration is unavailable because this event is not published yet.');
+        err.statusCode = 409;
+        throw err;
+      }
+      if (visibility !== 'public') {
+        const canAccessPrivate = await canAccessNonPublicEvent(tx, req.user, event);
+        if (!canAccessPrivate) {
+          const err: any = new Error('This private event requires organizer authorization or an invitation.');
+          err.statusCode = 403;
+          throw err;
+        }
       }
 
       // 2. Check if user already has an active (non-cancelled) registration
@@ -333,9 +434,14 @@ router.post('/:id/register', requireAuth, async (req: AuthRequest, res: Response
         return { existing: true, pass: existing };
       }
 
-      // 3. Atomically claim seat only when capacity permits (prevents race overbooking)
+      // 3. Atomically claim seat only when capacity and published lifecycle permit (prevents race overbooking)
       const seatClaim = await tx.execute(
-        'UPDATE events SET seats_booked = seats_booked + 1 WHERE id = ? AND seats_booked < seats_total',
+        `UPDATE events
+         SET seats_booked = seats_booked + 1
+         WHERE id = ?
+           AND seats_booked < seats_total
+           AND status IN ('published', 'live')
+           AND COALESCE(is_archived, 0) = 0`,
         [id]
       );
       if (seatClaim.changes === 0) {
@@ -432,7 +538,7 @@ router.post('/:id/register', requireAuth, async (req: AuthRequest, res: Response
 router.post('/', requireAuth, requirePermission('events.create'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const { city_id, venue_id, title, category, event_date, event_time, description, seats_total, entry_fee, is_flagship, image_url } = req.body;
+    const { city_id, venue_id, title, category, event_date, event_time, description, seats_total, entry_fee, is_flagship, image_url, visibility, status } = req.body;
 
     if (!city_id || !venue_id || !title || !category || !event_date || !event_time) {
       return res.status(400).json({ error: 'Missing required event fields' });
@@ -443,11 +549,28 @@ router.post('/', requireAuth, requirePermission('events.create'), async (req: Au
       return res.status(400).json({ error: imgCheck.error });
     }
 
+    const venue = await adapter.queryOne('SELECT id, COALESCE(status, \'active\') as status FROM venues WHERE id = ?', [venue_id]) as any;
+    if (!venue) {
+      return res.status(404).json({ error: 'Selected venue not found.' });
+    }
+    if (String(venue.status).toLowerCase() === 'archived') {
+      return res.status(400).json({ error: 'Cannot create an event at an archived venue.' });
+    }
+
+    const normalizedVisibility = String(visibility || 'public').toLowerCase();
+    if (!['public', 'private'].includes(normalizedVisibility)) {
+      return res.status(400).json({ error: "Event visibility must be 'public' or 'private'." });
+    }
+    const desiredStatus = String(status || 'published').toLowerCase();
+    if (!['draft', 'published', 'live'].includes(desiredStatus)) {
+      return res.status(400).json({ error: "Initial status must be 'draft', 'published', or 'live'." });
+    }
+
     const eventId = 'evt_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
     await adapter.execute(`
-      INSERT INTO events (id, city_id, venue_id, title, category, event_date, event_time, description, seats_total, entry_fee, is_flagship, image_url, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO events (id, city_id, venue_id, title, category, event_date, event_time, description, seats_total, entry_fee, visibility, status, is_flagship, image_url, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       eventId,
       city_id,
@@ -459,6 +582,8 @@ router.post('/', requireAuth, requirePermission('events.create'), async (req: Au
       description || '',
       seats_total || 60,
       entry_fee || 'Free Entry',
+      normalizedVisibility,
+      desiredStatus,
       is_flagship ? 1 : 0,
       imgCheck.value || 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=800',
       req.user!.id

@@ -151,6 +151,17 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
   const seatsLeft = event.seats_left !== undefined ? event.seats_left : (event.seats_total - event.seats_booked);
   const isSoldOut = seatsLeft <= 0;
   const isPast = event.status === 'completed';
+  const isArchived = Number((event as any).is_archived || 0) === 1;
+  const isCancelled = event.status === 'cancelled';
+  const isDraft = event.status === 'draft';
+  const isRegistrationClosed = isPast || isArchived || isCancelled || isDraft;
+  const closedBannerLabel = isArchived
+    ? 'This event has been archived'
+    : isCancelled
+    ? 'This event has been cancelled'
+    : isDraft
+    ? 'Draft preview — not open for registration'
+    : 'This event has concluded';
   const percentBooked = Math.min(100, Math.round((event.seats_booked / event.seats_total) * 100));
 
   const modalEventDetails: EventDetails = {
@@ -242,9 +253,9 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
               </span>
             )}
             <span className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
-              isPast ? 'bg-stone-700 text-stone-300' : isSoldOut ? 'bg-red-900/80 text-red-200' : 'bg-emerald-900/80 text-emerald-200'
+              isRegistrationClosed ? 'bg-stone-700 text-stone-300' : isSoldOut ? 'bg-red-900/80 text-red-200' : 'bg-emerald-900/80 text-emerald-200'
             }`}>
-              {isPast ? 'CONCLUDED' : isSoldOut ? 'SOLD OUT' : 'BOOKING OPEN'}
+              {isArchived ? 'ARCHIVED' : isCancelled ? 'CANCELLED' : isDraft ? 'DRAFT PREVIEW' : isPast ? 'CONCLUDED' : isSoldOut ? 'SOLD OUT' : 'BOOKING OPEN'}
             </span>
           </div>
 
@@ -460,9 +471,9 @@ export const EventDetailsPage: React.FC<EventDetailsPageProps> = ({
                       </button>
                     )}
                   </div>
-                ) : isPast ? (
+                ) : isRegistrationClosed ? (
                   <div className="p-4 rounded-2xl bg-stone-100 text-center">
-                    <p className="text-xs font-black text-stone-500 uppercase">This event has concluded</p>
+                    <p className="text-xs font-black text-stone-600 uppercase">{closedBannerLabel}</p>
                     <button
                       onClick={onBack}
                       className="mt-3 w-full py-2.5 rounded-xl bg-stroom-black text-white font-bold text-xs"

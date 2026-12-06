@@ -126,9 +126,9 @@ router.get('/global-search', requirePermission('overview.view'), async (req: Aut
 router.get('/dashboard-overview', requirePermission('overview.view'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const totalMembers = (await adapter.queryOne(`SELECT COUNT(*) as c FROM users u WHERE COALESCE(u.account_status, 'active') = 'active' AND ${getUsersExclusionSql('u')}`) as any).c;
+    const totalMembers = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM users u WHERE COALESCE(u.account_status, 'active') = 'active' AND ${getUsersExclusionSql('u')}`)) as any)?.c || 0);
     // Active members explicitly defined: genuine users updated or registered in last 30 days or participating in events/communities
-    const activeMembers30d = (await adapter.queryOne(`
+    const activeMembers30d = Number(((await adapter.queryOne(`
       SELECT COUNT(DISTINCT id) as c FROM (
         SELECT u.id FROM users u WHERE u.account_status = 'active' AND datetime(u.updated_at) >= datetime('now', '-30 days') AND ${getUsersExclusionSql('u')}
         UNION
@@ -136,17 +136,17 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
         UNION
         SELECT a.user_id as id FROM activity_logs a JOIN users u ON a.user_id = u.id WHERE datetime(a.created_at) >= datetime('now', '-30 days') AND ${getUsersExclusionSql('u')}
       ) AS active_members_union
-    `) as any).c;
+    `)) as any)?.c || 0);
 
-    const totalEvents = (await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}`) as any).c;
-    const upcomingEventsCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE e.status IN ('published', 'live', 'Scheduled') AND COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}`) as any).c;
-    const completedEventsCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE e.status = 'completed' AND ${getEventsExclusionSql('e')}`) as any).c;
-    const totalRegistrations = (await adapter.queryOne(`SELECT COUNT(*) as c FROM event_registrations r JOIN events e ON r.event_id = e.id JOIN users u ON r.user_id = u.id WHERE r.checkin_status != 'cancelled' AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}`) as any).c;
-    const totalVerifiedAttendance = (await adapter.queryOne(`SELECT COUNT(*) as c FROM event_registrations r JOIN events e ON r.event_id = e.id JOIN users u ON r.user_id = u.id WHERE r.checkin_status = 'checked_in' AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}`) as any).c;
-    const totalCommunities = (await adapter.queryOne(`SELECT COUNT(*) as c FROM communities comm WHERE COALESCE(comm.status, 'published') != 'archived' AND ${getCommunitiesExclusionSql('comm')}`) as any).c;
-    const verifiedPartners = (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status = 'Verified' AND ${getPartnersExclusionSql('p')}`) as any).c;
-    const pendingPartnersCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status IN ('Submitted', 'Under Review') AND ${getPartnersExclusionSql('p')}`) as any).c;
-    const activeVenues = (await adapter.queryOne(`SELECT COUNT(*) as c FROM venues v WHERE v.is_verified = 1 AND ${getVenuesExclusionSql('v')}`) as any).c;
+    const totalEvents = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}`)) as any)?.c || 0);
+    const upcomingEventsCount = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE e.status IN ('published', 'live', 'Scheduled') AND COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}`)) as any)?.c || 0);
+    const completedEventsCount = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM events e WHERE e.status = 'completed' AND ${getEventsExclusionSql('e')}`)) as any)?.c || 0);
+    const totalRegistrations = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM event_registrations r JOIN events e ON r.event_id = e.id JOIN users u ON r.user_id = u.id WHERE r.checkin_status != 'cancelled' AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}`)) as any)?.c || 0);
+    const totalVerifiedAttendance = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM event_registrations r JOIN events e ON r.event_id = e.id JOIN users u ON r.user_id = u.id WHERE r.checkin_status = 'checked_in' AND ${getEventsExclusionSql('e')} AND ${getUsersExclusionSql('u')}`)) as any)?.c || 0);
+    const totalCommunities = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM communities comm WHERE COALESCE(comm.status, 'published') != 'archived' AND ${getCommunitiesExclusionSql('comm')}`)) as any)?.c || 0);
+    const verifiedPartners = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status = 'Verified' AND ${getPartnersExclusionSql('p')}`)) as any)?.c || 0);
+    const pendingPartnersCount = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status IN ('Submitted', 'Under Review') AND ${getPartnersExclusionSql('p')}`)) as any)?.c || 0);
+    const activeVenues = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM venues v WHERE v.is_verified = 1 AND ${getVenuesExclusionSql('v')}`)) as any)?.c || 0);
 
     const recentRegistrations = await adapter.query(`
       SELECT r.id, r.pass_code, r.checkin_status, r.created_at, u.full_name as member_name, e.title as event_title
@@ -206,8 +206,8 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
       LIMIT 5
     `);
 
-    const reportedPostsCount = (await adapter.queryOne("SELECT COUNT(*) as c FROM community_posts WHERE status IN ('Reported', 'Pending')") as any).c;
-    const pendingCampaignsCount = (await adapter.queryOne(`SELECT COUNT(*) as c FROM coupons cp WHERE cp.approval_status = 'Submitted' AND ${getCouponsExclusionSql('cp')}`) as any).c;
+    const reportedPostsCount = Number(((await adapter.queryOne("SELECT COUNT(*) as c FROM community_posts WHERE status IN ('Reported', 'Pending')")) as any)?.c || 0);
+    const pendingCampaignsCount = Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM coupons cp WHERE cp.approval_status = 'Submitted' AND ${getCouponsExclusionSql('cp')}`)) as any)?.c || 0);
 
     const systemAlerts: { severity: string; title: string; detail: string; targetSection: string }[] = [];
     if (pendingPartnersCount > 0) {
@@ -235,6 +235,12 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
       });
     }
 
+    const upcomingEventsNormalized = (upcomingEvents as any[]).map((ev) => ({
+      ...ev,
+      seats_total: Number(ev.seats_total) || 0,
+      seats_booked: Number(ev.seats_booked) || 0,
+    }));
+
     return res.json({
       success: true,
       metrics: {
@@ -254,7 +260,7 @@ router.get('/dashboard-overview', requirePermission('overview.view'), async (req
       activity: {
         recentRegistrations,
         recentEvents,
-        upcomingEvents,
+        upcomingEvents: upcomingEventsNormalized,
         recentCheckins,
         partnerApplications,
         pendingCollaborations,
@@ -563,7 +569,7 @@ router.get('/overview-analytics', requirePermission('overview.view'), async (req
       newMembers: memberGrowth.reduce((s, r) => s + Number(r.count || 0), 0),
       registrations: regSeries.reduce((s, r) => s + Number(r.registrations || 0), 0),
       verifiedCheckins: regSeries.reduce((s, r) => s + Number(r.checkins || 0), 0),
-      activePartners: Number((await adapter.queryOne("SELECT COUNT(*) as c FROM partner_accounts WHERE verification_status = 'Verified'") as any)?.c || 0),
+      activePartners: Number((await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status = 'Verified' AND ${getPartnersExclusionSql('p')}`) as any)?.c || 0),
     };
 
     return res.json({
@@ -685,6 +691,19 @@ router.post('/events', requirePermission('events.create'), async (req: AuthReque
       return res.status(400).json({ error: imgCheck.error });
     }
 
+    const venue = await adapter.queryOne(`SELECT id, COALESCE(status, 'active') as status FROM venues WHERE id = ? AND ${getVenuesExclusionSql('venues')}`, [venue_id]) as any;
+    if (!venue) {
+      return res.status(404).json({ error: 'Selected venue not found.' });
+    }
+    if (String(venue.status).toLowerCase() === 'archived') {
+      return res.status(400).json({ error: 'Cannot schedule an event at an archived venue.' });
+    }
+
+    const normalizedVisibility = String(visibility || 'public').toLowerCase();
+    if (!['public', 'private'].includes(normalizedVisibility)) {
+      return res.status(400).json({ error: "Event visibility must be 'public' or 'private'." });
+    }
+
     const desiredStatus = status || 'draft';
     if (['published', 'live'].includes(desiredStatus) && !hasPermission(req.user!.role, 'events.publish')) {
       return res.status(403).json({ error: 'Missing events.publish permission to publish events directly.' });
@@ -711,7 +730,7 @@ router.post('/events', requirePermission('events.create'), async (req: AuthReque
       Number(seats_total) || 60,
       registration_deadline || null,
       entry_fee || 'Free Entry',
-      visibility || 'public',
+      normalizedVisibility,
       eligibility_requirements || '',
       desiredStatus,
       is_flagship ? 1 : 0,
@@ -1847,24 +1866,268 @@ router.get('/communities/:id/members', requirePermission('communities.manage'), 
 // 5. CENTRALIZED VENUE MANAGEMENT
 // =========================================================================
 
+async function inspectVenueDependencies(venueId: string) {
+  const adapter = getDatabaseAdapter();
+  const eventsCount = Number(((await adapter.queryOne('SELECT COUNT(*) as c FROM events WHERE venue_id = ?', [venueId])) as any)?.c || 0);
+  const activeEventsCount = Number(((await adapter.queryOne(
+    `SELECT COUNT(*) as c FROM events WHERE venue_id = ? AND status IN ('published', 'live') AND COALESCE(is_archived, 0) = 0`,
+    [venueId]
+  )) as any)?.c || 0);
+  const couponsCount = Number(((await adapter.queryOne('SELECT COUNT(*) as c FROM coupons WHERE venue_id = ?', [venueId])) as any)?.c || 0);
+  const availabilityCount = Number(((await adapter.queryOne('SELECT COUNT(*) as c FROM venue_availability WHERE venue_id = ?', [venueId])) as any)?.c || 0);
+  const proposalsCount = Number(((await adapter.queryOne('SELECT COUNT(*) as c FROM partner_proposals WHERE venue_id = ?', [venueId])) as any)?.c || 0);
+  const collaborationsCount = Number(((await adapter.queryOne('SELECT COUNT(*) as c FROM partner_collaborations WHERE venue_id = ?', [venueId])) as any)?.c || 0);
+
+  const hasProtectedDependencies =
+    eventsCount > 0 ||
+    couponsCount > 0 ||
+    availabilityCount > 0 ||
+    proposalsCount > 0 ||
+    collaborationsCount > 0;
+
+  return {
+    eventsCount,
+    activeEventsCount,
+    couponsCount,
+    availabilityCount,
+    proposalsCount,
+    collaborationsCount,
+    hasProtectedDependencies,
+  };
+}
+
 router.get('/venues', requirePermission('venues.manage'), async (req: AuthRequest, res: Response) => {
   try {
     const adapter = getDatabaseAdapter();
-    const venues = await adapter.query(`
+    const { status } = req.query as Record<string, string>;
+    let query = `
       SELECT
         v.*,
+        COALESCE(v.status, 'active') as status,
         c.name as city_name,
         p.business_name as partner_name,
         p.verification_status as partner_status,
-        (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.id AND e.status IN ('published', 'live') AND ${getEventsExclusionSql('e')}) as upcoming_events_count,
+        (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.id AND e.status IN ('published', 'live') AND COALESCE(e.is_archived, 0) = 0 AND ${getEventsExclusionSql('e')}) as upcoming_events_count,
+        (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.id AND ${getEventsExclusionSql('e')}) as total_events_count,
+        (SELECT COUNT(*) FROM coupons cp WHERE cp.venue_id = v.id AND ${getCouponsExclusionSql('cp')}) as total_coupons_count,
         (SELECT COUNT(*) FROM venue_availability WHERE venue_id = v.id AND status = 'available') as open_slots_count
       FROM venues v
       JOIN cities c ON v.city_id = c.id
       LEFT JOIN partner_accounts p ON v.partner_id = p.id
       WHERE ${getVenuesExclusionSql('v')}
-      ORDER BY v.is_verified DESC, v.created_at DESC
-    `);
+    `;
+    const params: any[] = [];
+    if (status && status !== 'all') {
+      query += ` AND COALESCE(v.status, 'active') = ?`;
+      params.push(status);
+    }
+    query += ` ORDER BY CASE COALESCE(v.status, 'active') WHEN 'archived' THEN 2 WHEN 'inactive' THEN 1 ELSE 0 END ASC, v.is_verified DESC, v.created_at DESC`;
+    const venues = await adapter.query(query, params);
     return res.json({ success: true, venues });
+  } catch (err: any) {
+    return sendSafeServerError(res, err, 'Admin operation failed');
+  }
+});
+
+router.post('/venues', requirePermission('venues.manage'), async (req: AuthRequest, res: Response) => {
+  try {
+    const adapter = getDatabaseAdapter();
+    const {
+      name,
+      city_id,
+      city,
+      area,
+      address,
+      capacity,
+      partner_type,
+      partner_id,
+      contact_name,
+      contact_email,
+      contact_phone,
+      partnership_tier,
+      is_verified,
+      operating_hours,
+      accessibility_info,
+      maps_url,
+      photos,
+      facilities,
+      event_spaces,
+    } = req.body;
+
+    if (!name || !String(name).trim() || (!city_id && !city) || !address || !String(address).trim()) {
+      return res.status(400).json({ error: 'Venue name, city, and address are required.' });
+    }
+
+    const cityLookup = String(city_id || city).trim();
+    const cityRow = await adapter.queryOne(
+      'SELECT id, name FROM cities WHERE id = ? OR LOWER(name) = LOWER(?)',
+      [cityLookup, cityLookup]
+    ) as { id: string; name: string } | undefined;
+    if (!cityRow) {
+      return res.status(400).json({ error: 'Selected city was not found.' });
+    }
+
+    const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
+    if (!mapsCheck.valid) {
+      return res.status(400).json({ error: mapsCheck.error });
+    }
+
+    let linkedPartner: any = null;
+    if (partner_id) {
+      linkedPartner = await adapter.queryOne('SELECT id, contact_person, contact_email, contact_phone, partnership_tier FROM partner_accounts WHERE id = ?', [partner_id]);
+      if (!linkedPartner) {
+        return res.status(404).json({ error: 'Linked partner account not found.' });
+      }
+    }
+
+    const parsedCap = capacity !== undefined ? Number(capacity) : 60;
+    if (!Number.isFinite(parsedCap) || parsedCap < 1 || parsedCap > 50000) {
+      return res.status(400).json({ error: 'Venue capacity must be a positive integer.' });
+    }
+
+    const venueId = 'ven_' + crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+    const verifiedFlag = is_verified === false || is_verified === 0 ? 0 : 1;
+
+    await adapter.transaction(async (tx) => {
+      await tx.execute(`
+        INSERT INTO venues (
+          id, city_id, partner_id, name, area, address, capacity, partner_type,
+          contact_name, contact_email, contact_phone, is_verified, partnership_tier,
+          photos_json, facilities_json, event_spaces_json, operating_hours, accessibility_info, maps_url, status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+      `, [
+        venueId,
+        cityRow.id,
+        linkedPartner ? linkedPartner.id : null,
+        String(name).trim(),
+        String(area || cityRow.name).trim(),
+        String(address).trim(),
+        Math.round(parsedCap),
+        String(partner_type || 'cafe').trim(),
+        String(contact_name || linkedPartner?.contact_person || req.user!.full_name).trim(),
+        String(contact_email || linkedPartner?.contact_email || req.user!.email).trim(),
+        String(contact_phone || linkedPartner?.contact_phone || '').trim(),
+        verifiedFlag,
+        String(partnership_tier || linkedPartner?.partnership_tier || 'Community Partner').trim(),
+        JSON.stringify(Array.isArray(photos) ? photos : []),
+        JSON.stringify(Array.isArray(facilities) ? facilities : []),
+        JSON.stringify(Array.isArray(event_spaces) ? event_spaces : []),
+        String(operating_hours || '09:00 AM - 11:00 PM').trim(),
+        String(accessibility_info || 'Standard ground entrance').trim(),
+        mapsCheck.value || '',
+      ]);
+
+      await recordAuditLog({
+        actorId: req.user!.id,
+        actorName: req.user!.full_name,
+        actorRole: req.user!.role,
+        action: 'VENUE_CREATED',
+        entityType: 'venue',
+        entityId: venueId,
+        afterData: { name: String(name).trim(), city_id: cityRow.id, partner_id: linkedPartner?.id || null, is_verified: verifiedFlag, status: 'active' },
+        throwOnError: true,
+      });
+    });
+
+    const created = await adapter.queryOne(
+      `SELECT v.*, COALESCE(v.status, 'active') as status, c.name as city_name FROM venues v JOIN cities c ON v.city_id = c.id WHERE v.id = ?`,
+      [venueId]
+    );
+    return res.status(201).json({ success: true, venue: created });
+  } catch (err: any) {
+    return sendSafeServerError(res, err, 'Admin operation failed');
+  }
+});
+
+router.put('/venues/:id', requirePermission('venues.manage'), async (req: AuthRequest, res: Response) => {
+  try {
+    const adapter = getDatabaseAdapter();
+    const { id } = req.params;
+    const existing = await adapter.queryOne(`SELECT * FROM venues v WHERE v.id = ? AND ${getVenuesExclusionSql('v')}`, [id]) as any;
+    if (!existing) return res.status(404).json({ error: 'Venue not found' });
+
+    const {
+      name,
+      city_id,
+      area,
+      address,
+      capacity,
+      partner_type,
+      contact_name,
+      contact_email,
+      contact_phone,
+      partnership_tier,
+      is_verified,
+      status,
+      operating_hours,
+      accessibility_info,
+      maps_url,
+    } = req.body;
+
+    const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
+    if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
+
+    if (status && !['active', 'inactive', 'archived'].includes(String(status))) {
+      return res.status(400).json({ error: "Status must be 'active', 'inactive', or 'archived'." });
+    }
+
+    await adapter.transaction(async (tx) => {
+      await tx.execute(`
+        UPDATE venues
+        SET name = COALESCE(?, name),
+            city_id = COALESCE(?, city_id),
+            area = COALESCE(?, area),
+            address = COALESCE(?, address),
+            capacity = COALESCE(?, capacity),
+            partner_type = COALESCE(?, partner_type),
+            contact_name = COALESCE(?, contact_name),
+            contact_email = COALESCE(?, contact_email),
+            contact_phone = COALESCE(?, contact_phone),
+            partnership_tier = COALESCE(?, partnership_tier),
+            is_verified = COALESCE(?, is_verified),
+            status = COALESCE(?, status),
+            operating_hours = COALESCE(?, operating_hours),
+            accessibility_info = COALESCE(?, accessibility_info),
+            maps_url = COALESCE(?, maps_url)
+        WHERE id = ?
+      `, [
+        name !== undefined ? String(name).trim() : null,
+        city_id || null,
+        area !== undefined ? String(area).trim() : null,
+        address !== undefined ? String(address).trim() : null,
+        capacity !== undefined ? Number(capacity) : null,
+        partner_type || null,
+        contact_name || null,
+        contact_email || null,
+        contact_phone || null,
+        partnership_tier || null,
+        is_verified !== undefined ? (is_verified ? 1 : 0) : null,
+        status || null,
+        operating_hours || null,
+        accessibility_info || null,
+        mapsCheck.value ?? null,
+        id,
+      ]);
+
+      await recordAuditLog({
+        actorId: req.user!.id,
+        actorName: req.user!.full_name,
+        actorRole: req.user!.role,
+        action: status === 'archived' ? 'VENUE_ARCHIVED' : status === 'inactive' ? 'VENUE_DEACTIVATED' : 'VENUE_UPDATED',
+        entityType: 'venue',
+        entityId: id,
+        beforeData: { name: existing.name, status: existing.status, is_verified: existing.is_verified },
+        afterData: { name: name || existing.name, status: status || existing.status, is_verified: is_verified !== undefined ? (is_verified ? 1 : 0) : existing.is_verified },
+        throwOnError: true,
+      });
+    });
+
+    const updated = await adapter.queryOne(
+      `SELECT v.*, COALESCE(v.status, 'active') as status, c.name as city_name FROM venues v JOIN cities c ON v.city_id = c.id WHERE v.id = ?`,
+      [id]
+    );
+    return res.json({ success: true, venue: updated });
   } catch (err: any) {
     return sendSafeServerError(res, err, 'Admin operation failed');
   }
@@ -1875,7 +2138,7 @@ router.patch('/venues/:id/verify', requirePermission('venues.manage'), async (re
     const adapter = getDatabaseAdapter();
     const { id } = req.params;
     const { is_verified, status } = req.body;
-    const venue = await adapter.queryOne('SELECT * FROM venues WHERE id = ?', [id]) as any;
+    const venue = await adapter.queryOne(`SELECT * FROM venues v WHERE v.id = ? AND ${getVenuesExclusionSql('v')}`, [id]) as any;
     if (!venue) return res.status(404).json({ error: 'Venue not found' });
 
     await adapter.execute(`
@@ -1892,12 +2155,128 @@ router.patch('/venues/:id/verify', requirePermission('venues.manage'), async (re
       action: is_verified ? 'VENUE_APPROVED' : 'VENUE_UPDATED',
       entityType: 'venue',
       entityId: id,
-      beforeData: { is_verified: venue.is_verified },
+      beforeData: { is_verified: venue.is_verified, status: venue.status },
       afterData: { is_verified, status },
     });
 
     const updated = await adapter.queryOne('SELECT * FROM venues WHERE id = ?', [id]);
     return res.json({ success: true, venue: updated });
+  } catch (err: any) {
+    return sendSafeServerError(res, err, 'Admin operation failed');
+  }
+});
+
+router.get('/venues/:id/dependencies', requirePermission('venues.manage'), async (req: AuthRequest, res: Response) => {
+  try {
+    const adapter = getDatabaseAdapter();
+    const { id } = req.params;
+    const existing = await adapter.queryOne(`SELECT id, name, COALESCE(status, 'active') as status, is_verified FROM venues v WHERE v.id = ? AND ${getVenuesExclusionSql('v')}`, [id]) as any;
+    if (!existing) return res.status(404).json({ error: 'Venue not found' });
+
+    const dependencies = await inspectVenueDependencies(id);
+    return res.json({
+      success: true,
+      venue: existing,
+      canDeletePermanently: !dependencies.hasProtectedDependencies,
+      dependencies,
+    });
+  } catch (err: any) {
+    return sendSafeServerError(res, err, 'Admin operation failed');
+  }
+});
+
+router.delete('/venues/:id', requirePermission('venues.manage'), async (req: AuthRequest, res: Response) => {
+  try {
+    const adapter = getDatabaseAdapter();
+    const { id } = req.params;
+    const forcePermanent = req.query.forcePermanent === 'true' || req.body?.forcePermanent === true;
+    const requestedMode = String(req.query.mode || req.body?.mode || '').toLowerCase(); // '', 'archive', 'deactivate', 'delete'
+    const reason = String(req.body?.reason || req.query.reason || '').trim() || undefined;
+
+    const existing = await adapter.queryOne(`SELECT v.* FROM venues v WHERE v.id = ? AND ${getVenuesExclusionSql('v')}`, [id]) as any;
+    if (!existing) return res.status(404).json({ error: 'Venue not found' });
+
+    const dependencies = await inspectVenueDependencies(id);
+    const effectiveMode = forcePermanent
+      ? 'delete'
+      : requestedMode || (dependencies.hasProtectedDependencies ? 'archive' : 'delete');
+
+    if (!['archive', 'deactivate', 'delete'].includes(effectiveMode)) {
+      return res.status(400).json({ error: "Invalid deletion mode. Use 'archive', 'deactivate', or 'delete'." });
+    }
+
+    if (effectiveMode === 'delete' && dependencies.hasProtectedDependencies) {
+      await recordAuditLog({
+        actorId: req.user!.id,
+        actorName: req.user!.full_name,
+        actorRole: req.user!.role,
+        action: 'VENUE_PERMANENT_DELETE_BLOCKED',
+        entityType: 'venue',
+        entityId: id,
+        beforeData: { name: existing.name, status: existing.status, is_verified: existing.is_verified },
+        details: { dependencies, reason },
+        result: 'denied',
+      });
+      return res.status(409).json({
+        error: 'Cannot permanently delete a venue with associated events, coupons, availability slots, or partner proposals. Archive or deactivate the venue instead to preserve historical integrity.',
+        dependencies,
+      });
+    }
+
+    if (effectiveMode === 'archive' || effectiveMode === 'deactivate') {
+      const targetStatus = effectiveMode === 'deactivate' ? 'inactive' : 'archived';
+      const updated = await adapter.transaction(async (tx) => {
+        await tx.execute(
+          `UPDATE venues SET status = ?, is_verified = 0 WHERE id = ?`,
+          [targetStatus, id]
+        );
+        await recordAuditLog({
+          actorId: req.user!.id,
+          actorName: req.user!.full_name,
+          actorRole: req.user!.role,
+          action: targetStatus === 'archived' ? 'VENUE_ARCHIVED' : 'VENUE_DEACTIVATED',
+          entityType: 'venue',
+          entityId: id,
+          beforeData: { name: existing.name, status: existing.status, is_verified: existing.is_verified },
+          afterData: { status: targetStatus, is_verified: 0, reason, dependencies },
+          result: 'success',
+          throwOnError: true,
+        });
+        return await tx.queryOne('SELECT * FROM venues WHERE id = ?', [id]);
+      });
+
+      return res.json({
+        success: true,
+        action: targetStatus,
+        message: `Venue "${existing.name}" safely ${targetStatus} (all linked events, coupons, and historical records preserved).`,
+        venue: updated,
+        dependencies,
+      });
+    }
+
+    // Zero protected dependencies -> permanent delete allowed cleanly inside transaction
+    await adapter.transaction(async (tx) => {
+      await tx.execute('DELETE FROM venues WHERE id = ?', [id]);
+      await recordAuditLog({
+        actorId: req.user!.id,
+        actorName: req.user!.full_name,
+        actorRole: req.user!.role,
+        action: 'VENUE_PERMANENTLY_DELETED',
+        entityType: 'venue',
+        entityId: id,
+        beforeData: { name: existing.name, city_id: existing.city_id, status: existing.status },
+        afterData: { deleted: true, reason },
+        result: 'success',
+        throwOnError: true,
+      });
+    });
+
+    return res.json({
+      success: true,
+      action: 'deleted',
+      message: `Venue "${existing.name}" permanently deleted (no historical dependencies existed).`,
+      deletedId: id,
+    });
   } catch (err: any) {
     return sendSafeServerError(res, err, 'Admin operation failed');
   }
@@ -2453,19 +2832,39 @@ router.get('/analytics', requirePermission('analytics.view'), async (req: AuthRe
     `, regTrendParams);
 
     const partnerAndCampaignStats = {
-      verifiedPartners: (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status = 'Verified' AND ${getPartnersExclusionSql('p')}`) as any).c,
-      activeCollaborations: (await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_collaborations pc JOIN partner_accounts p ON pc.partner_id = p.id WHERE pc.status IN ('Approved', 'Scheduled', 'Live', 'Completed') AND ${getPartnersExclusionSql('p')}`) as any).c,
-      totalCouponRedemptions: (await adapter.queryOne(`SELECT COUNT(*) as c FROM coupon_redemptions cr JOIN coupons cp ON cr.coupon_id = cp.id WHERE ${getCouponsExclusionSql('cp')}`) as any).c,
-      totalBidsPlaced: (await adapter.queryOne('SELECT COUNT(*) as c FROM bids') as any).c,
+      verifiedPartners: Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_accounts p WHERE p.verification_status = 'Verified' AND ${getPartnersExclusionSql('p')}`)) as any)?.c || 0),
+      activeCollaborations: Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM partner_collaborations pc JOIN partner_accounts p ON pc.partner_id = p.id WHERE pc.status IN ('Approved', 'Scheduled', 'Live', 'Completed') AND ${getPartnersExclusionSql('p')}`)) as any)?.c || 0),
+      totalCouponRedemptions: Number(((await adapter.queryOne(`SELECT COUNT(*) as c FROM coupon_redemptions cr JOIN coupons cp ON cr.coupon_id = cp.id WHERE ${getCouponsExclusionSql('cp')}`)) as any)?.c || 0),
+      totalBidsPlaced: Number(((await adapter.queryOne('SELECT COUNT(*) as c FROM bids')) as any)?.c || 0),
     };
+
+    const normalizeDateStr = (d: any) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d ?? ''));
 
     return res.json({
       success: true,
       filters: { range, fromDate, toDate },
-      cityActivity,
-      categoryPerformance,
-      memberGrowth,
-      registrationTrends,
+      cityActivity: (cityActivity as any[]).map((r) => ({
+        ...r,
+        events_count: Number(r.events_count) || 0,
+        registrations_count: Number(r.registrations_count) || 0,
+        verified_checkins_count: Number(r.verified_checkins_count) || 0,
+        communities_count: Number(r.communities_count) || 0,
+      })),
+      categoryPerformance: (categoryPerformance as any[]).map((r) => ({
+        ...r,
+        events_count: Number(r.events_count) || 0,
+        registrations_count: Number(r.registrations_count) || 0,
+        verified_checkins_count: Number(r.verified_checkins_count) || 0,
+      })),
+      memberGrowth: (memberGrowth as any[]).map((r) => ({
+        date: normalizeDateStr(r.date),
+        signups: Number(r.signups) || 0,
+      })),
+      registrationTrends: (registrationTrends as any[]).map((r) => ({
+        date: normalizeDateStr(r.date),
+        registrations: Number(r.registrations) || 0,
+        checkins: Number(r.checkins) || 0,
+      })),
       partnerAndCampaignStats,
     });
   } catch (err: any) {

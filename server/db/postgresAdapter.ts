@@ -30,6 +30,9 @@ export function sanitizeDatabaseError(error: any): Error {
   }
   const sanitizedMessage = error.message.replace(CONNECTION_MASK_REGEX, '$1***$3');
   const sanitized = new Error(sanitizedMessage);
+  if (error.status !== undefined) {
+    (sanitized as any).status = error.status;
+  }
   if (error.statusCode !== undefined) {
     (sanitized as any).statusCode = error.statusCode;
   }

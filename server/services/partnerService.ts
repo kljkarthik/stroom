@@ -181,7 +181,13 @@ export async function getPartnerAnalytics(
   }
   eventsQuery += ` ORDER BY e.created_at DESC`;
 
-  const eventsPerformance = await adapter.query<any>(eventsQuery, eventParams);
+  const eventsPerformance = (await adapter.query<any>(eventsQuery, eventParams)).map((ev) => ({
+    ...ev,
+    expected_attendance: Number(ev.expected_attendance) || 0,
+    confirmed_registrations: Number(ev.confirmed_registrations) || 0,
+    actual_checkins: Number(ev.actual_checkins) || 0,
+    cancelled_count: Number(ev.cancelled_count) || 0,
+  }));
 
   // Enrich attendance rate per event
   for (const ev of eventsPerformance) {
@@ -192,14 +198,14 @@ export async function getPartnerAnalytics(
 
   // Collaborations count
   const collabRow = await adapter.queryOne<any>(`SELECT COUNT(*) as c FROM partner_collaborations WHERE partner_id = ?`, [partnerId]);
-  const totalCollaborations = collabRow?.c || 0;
+  const totalCollaborations = Number(collabRow?.c || 0);
 
   const upcomingHostedEvents = eventsPerformance.filter((e) => ['published', 'live'].includes(e.status)).length;
   const completedEvents = eventsPerformance.filter((e) => e.status === 'completed').length;
 
-  const expectedAttendance = eventsPerformance.reduce((sum, e) => sum + (e.expected_attendance || 0), 0);
-  const confirmedRegistrations = eventsPerformance.reduce((sum, e) => sum + (e.confirmed_registrations || 0), 0);
-  const actualVerifiedCheckins = eventsPerformance.reduce((sum, e) => sum + (e.actual_checkins || 0), 0);
+  const expectedAttendance = eventsPerformance.reduce((sum, e) => sum + e.expected_attendance, 0);
+  const confirmedRegistrations = eventsPerformance.reduce((sum, e) => sum + e.confirmed_registrations, 0);
+  const actualVerifiedCheckins = eventsPerformance.reduce((sum, e) => sum + e.actual_checkins, 0);
   const attendanceRate = confirmedRegistrations > 0 ? Math.round((actualVerifiedCheckins / confirmedRegistrations) * 100) : null;
 
   // Campaigns & Coupons scoped to partner
@@ -217,7 +223,7 @@ export async function getPartnerAnalytics(
   pushDateParams();
   campParams.push(partnerId, ...venueIds);
 
-  const campaignsPerformance = await adapter.query<any>(`
+  const campaignsPerformance = (await adapter.query<any>(`
     SELECT
       c.id,
       c.venue_id,
@@ -243,20 +249,27 @@ export async function getPartnerAnalytics(
     JOIN venues v ON c.venue_id = v.id
     WHERE c.partner_id = ? OR c.venue_id IN (${placeholders})
     ORDER BY c.created_at DESC
-  `, campParams);
+  `, campParams)).map((camp) => ({
+    ...camp,
+    max_redemptions: Number(camp.max_redemptions) || 0,
+    actual_redemptions: Number(camp.actual_redemptions) || 0,
+    period_redemptions: Number(camp.period_redemptions) || 0,
+    verified_purchases_count: Number(camp.verified_purchases_count) || 0,
+    verified_purchase_total: Number(camp.verified_purchase_total) || 0,
+  }));
 
   for (const camp of campaignsPerformance) {
     camp.redemption_rate = camp.max_redemptions > 0
-      ? Math.round(((camp.actual_redemptions || 0) / camp.max_redemptions) * 100)
+      ? Math.round((camp.actual_redemptions / camp.max_redemptions) * 100)
       : null;
   }
 
   const activeCampaigns = campaignsPerformance.filter((c) => c.approval_status === 'Active' && c.status === 'active').length;
-  const couponsIssued = campaignsPerformance.reduce((sum, c) => sum + (c.max_redemptions || 0), 0);
-  const couponRedemptions = campaignsPerformance.reduce((sum, c) => sum + (c.period_redemptions || 0), 0);
+  const couponsIssued = campaignsPerformance.reduce((sum, c) => sum + c.max_redemptions, 0);
+  const couponRedemptions = campaignsPerformance.reduce((sum, c) => sum + c.period_redemptions, 0);
   const redemptionRate = couponsIssued > 0 ? Math.round((couponRedemptions / couponsIssued) * 100) : null;
-  const verifiedPurchasesCount = campaignsPerformance.reduce((sum, c) => sum + (c.verified_purchases_count || 0), 0);
-  const verifiedPurchaseSum = campaignsPerformance.reduce((sum, c) => sum + (c.verified_purchase_total || 0), 0);
+  const verifiedPurchasesCount = campaignsPerformance.reduce((sum, c) => sum + c.verified_purchases_count, 0);
+  const verifiedPurchaseSum = campaignsPerformance.reduce((sum, c) => sum + c.verified_purchase_total, 0);
 
   // Check-ins grouped by date (for time series chart)
   let checkinsByDateQuery = `
@@ -275,7 +288,10 @@ export async function getPartnerAnalytics(
     checkinsParams.push(toDate);
   }
   checkinsByDateQuery += ` GROUP BY date(r.checked_in_at) ORDER BY date ASC`;
-  const checkinsByDate = await adapter.query<any>(checkinsByDateQuery, checkinsParams);
+  const checkinsByDate = (await adapter.query<any>(checkinsByDateQuery, checkinsParams)).map((r) => ({
+    date: r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date ?? ''),
+    checkins: Number(r.checkins) || 0,
+  }));
 
   // Audited coupon redemptions log (anonymized pass reference, no member email/phone!)
   let redQuery = `

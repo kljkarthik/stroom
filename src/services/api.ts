@@ -375,7 +375,7 @@ export const api = {
   },
 
   async createCoupon(data: any) {
-    return request<{ message: string; couponId: string }>('/partners/coupons', {
+    return request<{ message: string; couponId: string; approval_status?: string; coupon?: any }>('/partners/coupons', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -1001,12 +1001,58 @@ export const api = {
   },
 
   // Venues Admin
-  async getAdminVenues() {
-    return request<{ success: boolean; venues: any[] }>('/admin/venues');
+  async getAdminVenues(status?: string) {
+    const q = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+    return request<{ success: boolean; venues: any[] }>(`/admin/venues${q}`);
+  },
+
+  async createAdminVenue(data: {
+    name: string;
+    city_id: string;
+    area?: string;
+    address: string;
+    capacity?: number;
+    partner_type?: string;
+    partner_id?: string;
+    contact_name?: string;
+    contact_email?: string;
+    contact_phone?: string;
+    partnership_tier?: string;
+    is_verified?: boolean;
+  }) {
+    return request<{ success: boolean; venue: any }>('/admin/venues', { method: 'POST', body: JSON.stringify(data) });
+  },
+
+  async updateAdminVenue(id: string, data: any) {
+    return request<{ success: boolean; venue: any }>(`/admin/venues/${id}`, { method: 'PUT', body: JSON.stringify(data) });
   },
 
   async verifyAdminVenue(id: string, data: { is_verified?: boolean; status?: string }) {
     return request<{ success: boolean; venue: any }>(`/admin/venues/${id}/verify`, { method: 'PATCH', body: JSON.stringify(data) });
+  },
+
+  async getAdminVenueDependencies(id: string) {
+    return request<{
+      success: boolean;
+      venue: any;
+      canDeletePermanently: boolean;
+      dependencies: {
+        eventsCount: number;
+        activeEventsCount: number;
+        couponsCount: number;
+        availabilityCount: number;
+        proposalsCount: number;
+        collaborationsCount: number;
+        hasProtectedDependencies: boolean;
+      };
+    }>(`/admin/venues/${id}/dependencies`);
+  },
+
+  async deleteAdminVenue(id: string, mode: 'archive' | 'deactivate' | 'delete' = 'archive', reason?: string) {
+    return request<{ success: boolean; action: string; message: string; venue?: any; deletedId?: string; dependencies?: any }>(
+      `/admin/venues/${id}?mode=${encodeURIComponent(mode)}`,
+      { method: 'DELETE', body: JSON.stringify({ mode, reason }) }
+    );
   },
 
   // Door Check-In Admin

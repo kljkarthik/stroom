@@ -196,7 +196,11 @@ router.get('/me/profile', requireAuth, async (req: AuthRequest, res: Response) =
       JOIN events e ON r.event_id = e.id
       JOIN cities c ON e.city_id = c.id
       JOIN venues v ON e.venue_id = v.id
-      WHERE r.user_id = ? AND r.checkin_status != 'cancelled' AND e.event_date >= ?
+      WHERE r.user_id = ?
+        AND r.checkin_status != 'cancelled'
+        AND e.status IN ('published', 'live')
+        AND COALESCE(e.is_archived, 0) = 0
+        AND e.event_date >= ?
       ORDER BY e.event_date ASC
     `, [userId, todayStr]);
 
@@ -246,7 +250,7 @@ router.get('/me/profile', requireAuth, async (req: AuthRequest, res: Response) =
 
     // Unread notifications count
     const unreadNotifsRow = await adapter.queryOne<any>('SELECT COUNT(*) as c FROM notifications WHERE user_id = ? AND is_read = 0', [userId]);
-    const unreadNotifs = unreadNotifsRow?.c || 0;
+    const unreadNotifs = Number(unreadNotifsRow?.c || 0);
 
     // Aggregated real statistics
     const profileCompletion = calculateProfileCompletion(user);
@@ -490,7 +494,7 @@ router.get('/me/passport', requireAuth, async (req: AuthRequest, res: Response) 
     const categoriesSet = new Set(stamps.map((s: any) => s.category));
     const citiesSet = new Set(stamps.map((s: any) => s.city_name));
     const commRow = await adapter.queryOne<any>('SELECT COUNT(*) as c FROM community_members WHERE user_id = ?', [userId]);
-    const communitiesCount = commRow?.c || 0;
+    const communitiesCount = Number(commRow?.c || 0);
 
     const totalPoints = masterAchievements
       .filter((a: any) => a.is_unlocked === 1)
@@ -538,7 +542,7 @@ router.get('/me/notifications', requireAuth, async (req: AuthRequest, res: Respo
     `, [userId]);
 
     const unreadRow = await adapter.queryOne<any>('SELECT COUNT(*) as c FROM notifications WHERE user_id = ? AND is_read = 0', [userId]);
-    const unreadCount = unreadRow?.c || 0;
+    const unreadCount = Number(unreadRow?.c || 0);
 
     return res.json({ success: true, notifications, unreadCount });
   } catch (err: any) {

@@ -14,6 +14,10 @@ import {
   X,
   Building2,
   Info,
+  Plus,
+  Archive,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface AdminVenuesFinancePanelProps {
@@ -30,6 +34,23 @@ export const AdminVenuesFinancePanel: React.FC<AdminVenuesFinancePanelProps> = (
 
   // Venues state
   const [venues, setVenues] = useState<any[]>([]);
+  const [isAddVenueOpen, setIsAddVenueOpen] = useState(false);
+  const [savingVenue, setSavingVenue] = useState(false);
+  const [venueForm, setVenueForm] = useState({
+    name: '',
+    city_id: 'city_hyd',
+    area: '',
+    address: '',
+    capacity: 60,
+    partner_type: 'cafe',
+    contact_name: '',
+    contact_email: '',
+    contact_phone: '',
+    is_verified: true,
+  });
+  const [venueDeleteTarget, setVenueDeleteTarget] = useState<any | null>(null);
+  const [venueDepsData, setVenueDepsData] = useState<any | null>(null);
+  const [deletingVenueId, setDeletingVenueId] = useState<string | null>(null);
 
   // Payments state
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -55,6 +76,7 @@ export const AdminVenuesFinancePanel: React.FC<AdminVenuesFinancePanelProps> = (
   });
 
   const canRefund = permissions.includes('payments.refund');
+  const canManageVenues = permissions.includes('venues.manage');
 
   useEffect(() => {
     if (mode === 'venues') loadVenues();
@@ -65,12 +87,69 @@ export const AdminVenuesFinancePanel: React.FC<AdminVenuesFinancePanelProps> = (
   const loadVenues = async () => {
     setLoading(true);
     try {
-      const res = await api.getAdminVenues();
+      const [res, cRes] = await Promise.all([api.getAdminVenues(), api.getCities().catch(() => ({ cities: [] }))]);
       setVenues(res.venues || []);
+      if (cRes.cities?.length) setCities(cRes.cities);
     } catch (err: any) {
       setBanner({ type: 'error', message: err.message || 'Failed to load venues' });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateVenueSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingVenue(true);
+    setBanner(null);
+    try {
+      await api.createAdminVenue(venueForm);
+      setBanner({ type: 'success', message: `Venue "${venueForm.name}" created cleanly.` });
+      setIsAddVenueOpen(false);
+      setVenueForm({
+        name: '',
+        city_id: cities[0]?.id || 'city_hyd',
+        area: '',
+        address: '',
+        capacity: 60,
+        partner_type: 'cafe',
+        contact_name: '',
+        contact_email: '',
+        contact_phone: '',
+        is_verified: true,
+      });
+      loadVenues();
+    } catch (err: any) {
+      setBanner({ type: 'error', message: err.message || 'Failed to create venue' });
+    } finally {
+      setSavingVenue(false);
+    }
+  };
+
+  const openVenueLifecycleDialog = async (venue: any) => {
+    setVenueDeleteTarget(venue);
+    setVenueDepsData(null);
+    try {
+      const res = await api.getAdminVenueDependencies(venue.id);
+      setVenueDepsData(res);
+    } catch {
+      setVenueDepsData(null);
+    }
+  };
+
+  const handleVenueLifecycleAction = async (modeAction: 'archive' | 'deactivate' | 'delete') => {
+    if (!venueDeleteTarget) return;
+    setDeletingVenueId(venueDeleteTarget.id);
+    setBanner(null);
+    try {
+      const res = await api.deleteAdminVenue(venueDeleteTarget.id, modeAction, 'Admin console lifecycle action');
+      setBanner({ type: 'success', message: res.message || `Venue updated (${res.action}).` });
+      setVenueDeleteTarget(null);
+      setVenueDepsData(null);
+      loadVenues();
+    } catch (err: any) {
+      setBanner({ type: 'error', message: err.message || 'Venue lifecycle action failed' });
+    } finally {
+      setDeletingVenueId(null);
     }
   };
 
@@ -178,13 +257,24 @@ export const AdminVenuesFinancePanel: React.FC<AdminVenuesFinancePanelProps> = (
               : 'Publish preference-aware in-app announcements to members, cities, clubs, events, or business partners.'}
           </p>
         </div>
-        <button
-          onClick={() => (mode === 'venues' ? loadVenues() : mode === 'payments' ? loadPayments() : loadNotifications())}
-          className="px-3.5 py-2 rounded-xl bg-white border border-stroom-borderLight hover:border-stroom-orange text-xs font-bold flex items-center gap-1.5 self-start"
-        >
-          <RefreshCw className="w-3.5 h-3.5 text-stroom-orange" />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2 self-start">
+          {mode === 'venues' && canManageVenues && (
+            <button
+              onClick={() => setIsAddVenueOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-stroom-orange text-white text-xs font-black flex items-center gap-1.5 shadow-sm hover:brightness-105"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Venue</span>
+            </button>
+          )}
+          <button
+            onClick={() => (mode === 'venues' ? loadVenues() : mode === 'payments' ? loadPayments() : loadNotifications())}
+            className="px-3.5 py-2 rounded-xl bg-white border border-stroom-borderLight hover:border-stroom-orange text-xs font-bold flex items-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-stroom-orange" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {banner && (
@@ -256,27 +346,141 @@ export const AdminVenuesFinancePanel: React.FC<AdminVenuesFinancePanelProps> = (
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-2 border-t border-stroom-borderLight">
-                    {!v.is_verified ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stroom-borderLight">
+                    <div className="flex items-center gap-2">
+                      {!v.is_verified ? (
+                        <button
+                          onClick={() => handleToggleVerifyVenue(v, true, 'active')}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-black flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Verify Venue</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleToggleVerifyVenue(v, false, 'inactive')}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-black flex items-center gap-1"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Revoke Verification</span>
+                        </button>
+                      )}
+                    </div>
+                    {canManageVenues && v.status !== 'archived' && (
                       <button
-                        onClick={() => handleToggleVerifyVenue(v, true, 'active')}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-black flex items-center gap-1"
+                        onClick={() => openVenueLifecycleDialog(v)}
+                        className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-red-50 text-stone-700 hover:text-red-700 text-[11px] font-bold flex items-center gap-1"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Verify Venue</span>
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleToggleVerifyVenue(v, false, 'inactive')}
-                        className="px-3.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-black flex items-center gap-1"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>Revoke Verification</span>
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>Archive / Remove</span>
                       </button>
                     )}
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {isAddVenueOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="add-venue-modal-title">
+              <form onSubmit={handleCreateVenueSubmit} className="w-full max-w-lg bg-white rounded-3xl p-6 border border-stroom-borderLight shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+                <div className="flex items-center justify-between">
+                  <h3 id="add-venue-modal-title" className="text-lg font-black text-stroom-black font-display">Add Standalone / Partner Venue</h3>
+                  <button type="button" onClick={() => setIsAddVenueOpen(false)} className="p-1.5 rounded-xl hover:bg-stone-100 text-stone-500">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="sm:col-span-2">
+                    <label className="block font-bold mb-1">Venue Name *</label>
+                    <input required value={venueForm.name} onChange={(e) => setVenueForm({ ...venueForm, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stroom-borderLight" placeholder="e.g., Jubilee Hills Founders Loft" />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">City *</label>
+                    <select value={venueForm.city_id} onChange={(e) => setVenueForm({ ...venueForm, city_id: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stroom-borderLight">
+                      {(cities.length ? cities : [{ id: 'city_hyd', name: 'Hyderabad' }, { id: 'city_pune', name: 'Pune' }, { id: 'city_blr', name: 'Bangalore' }]).map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Area / Neighborhood</label>
+                    <input value={venueForm.area} onChange={(e) => setVenueForm({ ...venueForm, area: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stroom-borderLight" placeholder="e.g., Jubilee Hills" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block font-bold mb-1">Full Address *</label>
+                    <input required value={venueForm.address} onChange={(e) => setVenueForm({ ...venueForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stroom-borderLight" placeholder="Street & landmark" />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Capacity</label>
+                    <input type="number" min={1} max={50000} value={venueForm.capacity} onChange={(e) => setVenueForm({ ...venueForm, capacity: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-stroom-borderLight" />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1">Type</label>
+                    <select value={venueForm.partner_type} onChange={(e) => setVenueForm({ ...venueForm, partner_type: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stroom-borderLight">
+                      <option value="cafe">Cafe</option>
+                      <option value="sports_turf">Sports Turf</option>
+                      <option value="lounge">Lounge</option>
+                      <option value="auditorium">Auditorium</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-stroom-borderLight">
+                  <button type="button" onClick={() => setIsAddVenueOpen(false)} className="px-4 py-2 rounded-xl border border-stroom-borderLight text-xs font-bold">Cancel</button>
+                  <button type="submit" disabled={savingVenue} className="px-4 py-2 rounded-xl bg-stroom-orange text-white text-xs font-black">
+                    {savingVenue ? 'Creating...' : 'Create Venue'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {venueDeleteTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stroom-black/80 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="venue-lifecycle-modal-title">
+              <div className="w-full max-w-md bg-white rounded-3xl p-6 border border-red-200 shadow-2xl space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+                    <h3 id="venue-lifecycle-modal-title" className="text-base font-black text-stroom-black">Archive or Delete Venue?</h3>
+                  </div>
+                  <button type="button" onClick={() => setVenueDeleteTarget(null)} className="p-1 rounded-lg hover:bg-stone-100 text-stone-500">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-xs text-stroom-charcoal">
+                  Venue <strong>{venueDeleteTarget.name}</strong>: historical events, coupons, and partner records are protected by referential integrity.
+                </p>
+                {venueDepsData?.dependencies && (
+                  <div className="p-3 rounded-2xl bg-stroom-ivory border border-stroom-borderLight text-xs space-y-1">
+                    <div>Linked Events: <strong>{venueDepsData.dependencies.eventsCount}</strong> ({venueDepsData.dependencies.activeEventsCount} active)</div>
+                    <div>Linked Coupons: <strong>{venueDepsData.dependencies.couponsCount}</strong></div>
+                    <div>Proposals / Collabs / Slots: <strong>{venueDepsData.dependencies.proposalsCount + venueDepsData.dependencies.collaborationsCount + venueDepsData.dependencies.availabilityCount}</strong></div>
+                  </div>
+                )}
+                <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-stroom-borderLight text-xs">
+                  <button type="button" onClick={() => setVenueDeleteTarget(null)} className="px-3.5 py-2 rounded-xl border border-stroom-borderLight font-bold">Cancel</button>
+                  <button
+                    type="button"
+                    disabled={Boolean(deletingVenueId)}
+                    onClick={() => handleVenueLifecycleAction('archive')}
+                    className="px-3.5 py-2 rounded-xl bg-amber-600 text-white font-black flex items-center gap-1"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>Archive Venue</span>
+                  </button>
+                  {venueDepsData?.canDeletePermanently && (
+                    <button
+                      type="button"
+                      disabled={Boolean(deletingVenueId)}
+                      onClick={() => handleVenueLifecycleAction('delete')}
+                      className="px-3.5 py-2 rounded-xl bg-red-600 text-white font-black flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Permanently</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </>
