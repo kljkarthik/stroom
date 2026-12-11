@@ -7,6 +7,9 @@ dist
 .env.production
 !.env.example
 backups
+backups/**
+*.enc
+*.manifest.json
 data/*.db
 data/*.db-journal
 data/*.db-wal

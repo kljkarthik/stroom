@@ -4,8 +4,9 @@ import path from 'path';
 import { config, validateEnvironment } from './config/env';
 import { initDatabase } from './db/database';
 import { getDatabaseAdapter, getActiveDriver } from './db/adapter';
-import { securityHeaders, globalErrorHandler } from './middleware/security';
+import { securityHeaders, globalErrorHandler, createJsonPayloadLimit } from './middleware/security';
 import { originProxyAuthMiddleware } from './middleware/originProxyAuth';
+import { initServerMonitoring, isServerMonitoringEnabled } from './services/monitoringService';
 import authRouter from './routes/auth';
 import onboardingRouter from './routes/onboarding';
 import discoveryRouter from './routes/discovery';
@@ -19,6 +20,7 @@ import contactRouter from './routes/contact';
 import uploadRouter from './routes/upload';
 
 validateEnvironment();
+initServerMonitoring();
 
 const app = express();
 const PORT = config.port;
@@ -42,7 +44,7 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 // Initialize SQLite database and seed initial data (SQLite driver only)
 if (getActiveDriver() === 'sqlite') {
@@ -123,6 +125,7 @@ app.get('/api/health', async (req, res) => {
         emailProviderConfigured: Boolean(process.env.SMTP_HOST || process.env.RESEND_API_KEY),
         cloudinaryConfigured: config.isCloudinaryConfigured,
         mediaStorage: config.isCloudinaryConfigured ? 'cloudinary' : 'external_url_references',
+        errorMonitoringConfigured: isServerMonitoringEnabled(),
       },
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
@@ -137,16 +140,16 @@ app.get('/api/health', async (req, res) => {
 });
 
 // API Routes
-app.use('/api/auth', originProxyAuthMiddleware, authRouter);
-app.use('/api/onboarding', onboardingRouter);
+app.use('/api/auth', createJsonPayloadLimit(64 * 1024, 'Auth'), originProxyAuthMiddleware, authRouter);
+app.use('/api/onboarding', createJsonPayloadLimit(128 * 1024, 'Onboarding'), onboardingRouter);
 app.use('/api/discovery', discoveryRouter);
-app.use('/api/users', preferencesRouter);
+app.use('/api/users', createJsonPayloadLimit(128 * 1024, 'User Preferences'), preferencesRouter);
 app.use('/api/admin', adminRouter);
-app.use('/api/events', eventsRouter);
+app.use('/api/events', createJsonPayloadLimit(256 * 1024, 'Events'), eventsRouter);
 app.use('/api/passes', passesRouter);
-app.use('/api/partners', partnersRouter);
+app.use('/api/partners', createJsonPayloadLimit(256 * 1024, 'Partners'), partnersRouter);
 app.use('/api/communities', communitiesRouter);
-app.use('/api/contact', contactRouter);
+app.use('/api/contact', createJsonPayloadLimit(64 * 1024, 'Contact'), contactRouter);
 app.use('/api/upload', uploadRouter);
 
 // Decommissioned Auction Arena route handler

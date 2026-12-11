@@ -1,5 +1,6 @@
 import { Response } from 'express';
 import { config } from '../config/env';
+import { redactSensitiveString } from './monitoringService';
 
 /**
  * Validates that a user-supplied or admin-supplied media/image URL uses an allowed
@@ -39,13 +40,37 @@ export function validateSafeMediaUrl(url: unknown, fieldName = 'URL'): { valid: 
 }
 
 /**
+ * Enforces an upper bound on array collection inputs before serialization or DB iteration.
+ */
+export function enforceCollectionLimit<T = unknown>(
+  value: unknown,
+  fieldName: string,
+  maxItems = 50
+): { valid: true; items: T[] } | { valid: false; error: string } {
+  if (value === undefined || value === null) {
+    return { valid: true, items: [] };
+  }
+  if (!Array.isArray(value)) {
+    return { valid: false, error: `${fieldName} must be an array.` };
+  }
+  if (value.length > maxItems) {
+    return { valid: false, error: `${fieldName} exceeds maximum allowed items (${maxItems}).` };
+  }
+  return { valid: true, items: value as T[] };
+}
+
+/**
  * Strips raw SQL/stack internals from unexpected 500 errors in production
  * while logging full context on the server.
  */
 export function sendSafeServerError(res: Response, err: any, fallbackMessage = 'An unexpected server error occurred') {
-  console.error('[STROOM Server Error]', err);
+  const safeMsg = redactSensitiveString(String(err?.message || fallbackMessage));
+  console.error('[STROOM Server Error]', {
+    code: err?.code,
+    message: safeMsg,
+  });
   if (config.isProduction) {
     return res.status(500).json({ error: fallbackMessage });
   }
-  return res.status(500).json({ error: err?.message || fallbackMessage });
+  return res.status(500).json({ error: safeMsg });
 }

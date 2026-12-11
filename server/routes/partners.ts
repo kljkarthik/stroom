@@ -13,7 +13,7 @@ import {
   buildCsvExport,
 } from '../services/partnerService';
 import { recordAuditLog } from '../services/auditService';
-import { validateSafeMediaUrl, sendSafeServerError } from '../services/securityService';
+import { validateSafeMediaUrl, sendSafeServerError, enforceCollectionLimit } from '../services/securityService';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { config } from '../config/env';
 import {
@@ -405,9 +405,14 @@ router.post('/onboarding/save', requireAuth, async (req: AuthRequest, res: Respo
     const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
     if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
 
-    const facilitiesJson = JSON.stringify(Array.isArray(facilities) ? facilities : []);
+    const facilitiesCheck = enforceCollectionLimit(facilities, 'Facilities', 50);
+    if (!facilitiesCheck.valid) return res.status(400).json({ error: facilitiesCheck.error });
+    const interestsCheck = enforceCollectionLimit(collaboration_interests, 'Collaboration interests', 50);
+    if (!interestsCheck.valid) return res.status(400).json({ error: interestsCheck.error });
+
+    const facilitiesJson = JSON.stringify(facilitiesCheck.items);
     const hoursJson = JSON.stringify(operating_hours || {});
-    const interestsJson = JSON.stringify(Array.isArray(collaboration_interests) ? collaboration_interests : []);
+    const interestsJson = JSON.stringify(interestsCheck.items);
     const targetStep = Number(onboarding_step) || 1;
 
     if (partner_id) {
@@ -611,6 +616,14 @@ router.put('/accounts/:partnerId/profile', requireAuth, async (req: AuthRequest,
     if (!logoCheck.valid) return res.status(400).json({ error: logoCheck.error });
     const coverCheck = validateSafeMediaUrl(cover_url, 'Cover Image URL');
     if (!coverCheck.valid) return res.status(400).json({ error: coverCheck.error });
+    if (facilities !== undefined) {
+      const facCheck = enforceCollectionLimit(facilities, 'Facilities', 50);
+      if (!facCheck.valid) return res.status(400).json({ error: facCheck.error });
+    }
+    if (collaboration_interests !== undefined) {
+      const intCheck = enforceCollectionLimit(collaboration_interests, 'Collaboration interests', 50);
+      if (!intCheck.valid) return res.status(400).json({ error: intCheck.error });
+    }
     const websiteCheck = validateSafeMediaUrl(website, 'Website URL');
     if (!websiteCheck.valid) return res.status(400).json({ error: websiteCheck.error });
     const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
@@ -780,6 +793,12 @@ router.post('/accounts/:partnerId/venues', requireAuth, async (req: AuthRequest,
     }
 
     const cityRow = await adapter.queryOne('SELECT id FROM cities WHERE LOWER(name) = LOWER(?) OR id = ?', [city, city]) as { id: string } | undefined;
+    const photosCheck = enforceCollectionLimit(photos, 'Photos', 30);
+    if (!photosCheck.valid) return res.status(400).json({ error: photosCheck.error });
+    const facilitiesCheck = enforceCollectionLimit(facilities, 'Facilities', 50);
+    if (!facilitiesCheck.valid) return res.status(400).json({ error: facilitiesCheck.error });
+    const spacesCheck = enforceCollectionLimit(event_spaces, 'Event spaces', 30);
+    if (!spacesCheck.valid) return res.status(400).json({ error: spacesCheck.error });
     const cityId = cityRow?.id || 'city_hyd';
     const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
     if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
@@ -806,9 +825,9 @@ router.post('/accounts/:partnerId/venues', requireAuth, async (req: AuthRequest,
       contact_phone || partner.contact_phone || '',
       partner.verification_status === 'Verified' ? 1 : 0,
       partner.partnership_tier || 'Community Partner',
-      JSON.stringify(Array.isArray(photos) ? photos : []),
-      JSON.stringify(Array.isArray(facilities) ? facilities : []),
-      JSON.stringify(Array.isArray(event_spaces) ? event_spaces : []),
+      JSON.stringify(photosCheck.items),
+      JSON.stringify(facilitiesCheck.items),
+      JSON.stringify(spacesCheck.items),
       operating_hours || '09:00 AM - 11:00 PM',
       accessibility_info || 'Standard entrance',
       mapsCheck.value || '']);
@@ -849,6 +868,18 @@ router.put('/accounts/:partnerId/venues/:venueId', requireAuth, async (req: Auth
       photos,
     } = req.body;
 
+    if (facilities !== undefined) {
+      const fCheck = enforceCollectionLimit(facilities, 'Facilities', 50);
+      if (!fCheck.valid) return res.status(400).json({ error: fCheck.error });
+    }
+    if (event_spaces !== undefined) {
+      const sCheck = enforceCollectionLimit(event_spaces, 'Event spaces', 30);
+      if (!sCheck.valid) return res.status(400).json({ error: sCheck.error });
+    }
+    if (photos !== undefined) {
+      const pCheck = enforceCollectionLimit(photos, 'Photos', 30);
+      if (!pCheck.valid) return res.status(400).json({ error: pCheck.error });
+    }
     const mapsCheck = validateSafeMediaUrl(maps_url, 'Google Maps URL');
     if (!mapsCheck.valid) return res.status(400).json({ error: mapsCheck.error });
 

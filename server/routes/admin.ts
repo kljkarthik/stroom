@@ -5,6 +5,7 @@ import { requireAuth, requireAdmin, requirePermission, AuthRequest } from '../mi
 import { QuizQuestion, QuizOption, QuizVersion } from '../types';
 import adminHubRouter from './adminHub';
 import { recordAuditLog } from '../services/auditService';
+import { enforceCollectionLimit } from '../services/securityService';
 import { getUsersExclusionSql } from '../services/productionSafetyFilter';
 
 const router = Router();
@@ -286,6 +287,10 @@ router.post('/questions', requirePermission('quiz.manage'), async (req: AuthRequ
     const maxOrder = (await adapter.queryOne<{ max_ord: number }>(`
       SELECT coalesce(max(display_order), 0) as max_ord FROM questions WHERE quiz_version_id = ?
     `, [quiz_version_id])) || { max_ord: 0 };
+    const optionsCheck = enforceCollectionLimit<any>(options, 'Options', 50);
+    if (!optionsCheck.valid) {
+      return res.status(400).json({ error: optionsCheck.error });
+    }
     const display_order = maxOrder.max_ord + 1;
     const questionId = 'q_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
@@ -436,8 +441,9 @@ router.post('/questions/reorder', requirePermission('quiz.manage'), async (req: 
   try {
     const adapter = getDatabaseAdapter();
     const { question_ids } = req.body;
-    if (!Array.isArray(question_ids)) {
-      return res.status(400).json({ error: 'question_ids array is required' });
+    const idsCheck = enforceCollectionLimit<string>(question_ids, 'question_ids', 100);
+    if (!Array.isArray(question_ids) || !idsCheck.valid) {
+      return res.status(400).json({ error: !idsCheck.valid ? idsCheck.error : 'question_ids array is required' });
     }
 
     await adapter.transaction(async (tx) => {

@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { getDatabaseAdapter } from '../db/adapter';
+import { enforceCollectionLimit } from '../services/securityService';
 import { hashPassword, verifyPassword } from '../db/database';
 import { requireAuth, requirePermission, AuthRequest } from '../middleware/auth';
 import { PRIVILEGED_ROLES } from '../services/rbacService';
@@ -77,6 +78,10 @@ router.put('/me/preferences', requireAuth, async (req: AuthRequest, res: Respons
 
     if (!Array.isArray(tags)) {
       return res.status(400).json({ error: 'Tags array is required' });
+    }
+    const tagsCheck = enforceCollectionLimit<string>(tags, 'Tags', 50);
+    if (!tagsCheck.valid) {
+      return res.status(400).json({ error: tagsCheck.error });
     }
 
     await adapter.transaction(async (tx) => {
@@ -319,7 +324,13 @@ router.put('/me/profile', requireAuth, async (req: AuthRequest, res: Response) =
       return res.status(400).json({ error: coverCheck.error });
     }
 
-    const interestsJson = Array.isArray(interests) ? JSON.stringify(interests) : undefined;
+    if (interests !== undefined && interests !== null) {
+      const interestsCheck = enforceCollectionLimit<string>(interests, 'Interests', 50);
+      if (!interestsCheck.valid) {
+        return res.status(400).json({ error: interestsCheck.error });
+      }
+    }
+    const interestsJson = Array.isArray(interests) ? JSON.stringify(interests.slice(0, 50)) : undefined;
     const privacyJson = privacy_settings ? JSON.stringify(privacy_settings) : undefined;
     const notifJson = notification_settings ? JSON.stringify(notification_settings) : undefined;
 

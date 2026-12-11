@@ -77,7 +77,32 @@ const eventProposalSchema = z.object({
   expected_capacity: z.coerce.number().int().min(1, 'Expected capacity must be positive.').max(50000),
   age_group: z.string().trim().max(60).optional(),
   cover_image_url: z.string().trim().max(2048).optional(),
-  additional_images_json: z.union([z.string().max(4000), z.array(z.string().max(2048))]).optional(),
+  additional_images_json: z
+    .unknown()
+    .optional()
+    .superRefine((val, ctx) => {
+      if (val === undefined || val === null) return;
+      if (typeof val === 'string') {
+        if (val.length > 4000) {
+          ctx.addIssue({ code: 'custom', message: 'Additional images payload exceeds 4000 characters.' });
+        }
+        return;
+      }
+      if (Array.isArray(val)) {
+        if (val.length > 20) {
+          ctx.addIssue({ code: 'custom', message: 'Maximum 20 additional images allowed.' });
+          return;
+        }
+        for (const item of val) {
+          if (typeof item !== 'string' || item.length > 2048) {
+            ctx.addIssue({ code: 'custom', message: 'Each additional image URL must be 2048 characters or fewer.' });
+            return;
+          }
+        }
+        return;
+      }
+      ctx.addIssue({ code: 'custom', message: 'Additional images must be a list of URLs or JSON string.' });
+    }),
   estimated_budget: z.string().trim().max(120).optional(),
   ticketing_details: z.string().trim().max(300).optional(),
   sponsorship_requirements: z.string().trim().max(400).optional(),
